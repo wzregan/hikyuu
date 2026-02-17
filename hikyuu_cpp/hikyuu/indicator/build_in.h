@@ -46,6 +46,7 @@
 #include "crt/DROPNA.h"
 #include "crt/EMA.h"
 #include "crt/EXP.h"
+#include "crt/EXP_WGT_RET.h"
 #include "crt/EXIST.h"
 #include "crt/EVERY.h"
 #include "crt/FILTER.h"

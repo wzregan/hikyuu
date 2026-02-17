@@ -26,6 +26,7 @@ MultiFactorSelector::MultiFactorSelector() : SelectorBase("SE_MultiFactor") {
     setParam<bool>("use_spearman", true);
     setParam<string>("mode", "MF_ICIRWeight");
     setParam<int>("mf_recover_type", KQuery::INVALID_RECOVER_TYPE);  // 指定MF的计算时的复权方式
+    setParam<bool>("keep_mf_recover_type", false);  // 是否保持MF原有的复权方式
 }
 
 MultiFactorSelector::MultiFactorSelector(const MFPtr& mf, int topn)
@@ -48,6 +49,7 @@ MultiFactorSelector::MultiFactorSelector(const MFPtr& mf, int topn)
     setParam<bool>("use_spearman", mf->getParam<bool>("use_spearman"));
     setParam<string>("mode", "CUSTOM");
     setParam<int>("mf_recover_type", KQuery::INVALID_RECOVER_TYPE);  // 指定MF的计算时的复权方式
+    setParam<bool>("keep_mf_recover_type", false);  // 是否保持MF原有的复权方式
     setIndicators(mf->getRefIndicators());
 }
 

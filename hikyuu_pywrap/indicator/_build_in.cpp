@@ -176,6 +176,9 @@ Indicator (*LIUTONGPAN_2)(const KData&) = LIUTONGPAN;
 Indicator (*HSL_1)() = HSL;
 Indicator (*HSL_2)(const KData&) = HSL;
 
+Indicator (*EXP_WGT_RET_1)(int) = EXP_WGT_RET;
+Indicator (*EXP_WGT_RET_2)(const KData&, int) = EXP_WGT_RET;
+
 Indicator (*IF_1)(const Indicator&, const Indicator&, const Indicator&) = IF;
 Indicator (*IF_2)(const Indicator&, Indicator::value_t, const Indicator&) = IF;
 Indicator (*IF_3)(const Indicator&, const Indicator&, Indicator::value_t) = IF;
@@ -983,6 +986,20 @@ void export_Indicator_build_in(py::module& m) {
     获取换手率, 乘以 100 才是百分比，等于 VOL(k) / CAPITAL(k) * 0.01
 
     :param KData kdata: k线数据
+    :rtype: Indicator)");
+
+    m.def("EXP_WGT_RET", EXP_WGT_RET_1, py::arg("n") = 60);
+    m.def("EXP_WGT_RET", EXP_WGT_RET_2, py::arg("kdata"), py::arg("n") = 60,
+          R"(EXP_WGT_RET([kdata, n=60])
+
+    指数加权收益率指标。
+
+    使用换手率作为基础权重，计算过去 N 日收益率的指数加权平均值。
+    权重公式：w_i = turnover_i * exp(-x_i / (N/4))
+    自动过滤停牌日（volume=0 或 turnover=0）。
+
+    :param KData kdata: K线数据
+    :param int n: 回看周期，默认60
     :rtype: Indicator)");
 
     m.def("WEAVE", [](const py::sequence& seq) {
