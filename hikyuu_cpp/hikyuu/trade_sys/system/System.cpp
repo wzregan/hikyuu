@@ -107,6 +107,9 @@ void System::initParam() {
     setParam<int>("tp_delay_n", 1);           // 止赢延迟判断天数
     setParam<bool>("ignore_sell_sg", false);  // 忽略卖出信号，只使用止损/止赢等其他方式卖出
 
+    // 动态止损：逐Bar更新止损价，默认关闭以保持向后兼容
+    setParam<bool>("dynamic_stoploss", false);
+
     // 最高价等于最低价时，是否可进行交易
     setParam<bool>("can_trade_when_high_eq_low", false);
 
@@ -635,9 +638,20 @@ TradeRecord System::_runMomentOnClose(const KRecord& today, const KRecord& src_t
     HKU_INFO_IF(trace, htr("[{}] current postion: {}", name(), position.number));
     if (position.number != 0) {
         TradeRecord tr;
-        if (src_current_price <= position.stoploss) {
+
+        // 确定本次使用的止损价
+        price_t current_stoploss = position.stoploss;
+        if (getParam<bool>("dynamic_stoploss") && m_st) {
+            // 动态止损模式：逐Bar重新计算止损价，直接使用ST的最新计算值
+            current_stoploss = _getStoplossPrice(today, src_today, today.closePrice);
+            HKU_INFO_IF(trace,
+                        htr("[{}] dynamic stoploss: {}, position stoploss: {}", name(),
+                            current_stoploss, position.stoploss));
+        }
+
+        if (src_current_price <= current_stoploss) {
             HKU_INFO_IF(trace, htr("[{}] ST to sell, current price: {}, stoploss: {}", name(),
-                                   src_current_price, position.stoploss));
+                                   src_current_price, current_stoploss));
             tr = _sell(today, src_today, PART_STOPLOSS);
 
         } else if (src_current_price >= _getGoalPrice(today.datetime, src_current_price)) {

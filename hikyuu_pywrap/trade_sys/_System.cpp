@@ -179,7 +179,8 @@ void export_System(py::module& m) {
   - tp_delay_n=3 (int) : 止盈延迟开始的天数，即止盈策略判断从实际交易几天后开始生效
   - ignore_sell_sg=False (bool) : 忽略卖出信号，只使用止损/止赢等其他方式卖出
   - ev_open_position=False (bool): 是否使用市场环境判定进行初始建仓
-  - cn_open_position=False (bool): 是否使用系统有效性条件进行初始建仓)")
+  - cn_open_position=False (bool): 是否使用系统有效性条件进行初始建仓
+  - dynamic_stoploss=False (bool): 动态止损，逐Bar更新止损价，默认关闭以保持向后兼容)")
 
       .def(py::init<const string&>())
       .def(py::init<const System&>())
