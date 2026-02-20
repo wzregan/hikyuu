@@ -124,7 +124,7 @@ def save_block(stkcodes: list,  filename: str):
 
 
 @hku_catch(trace=False)
-@timeout(60*10)
+@timeout(60*100)
 def down_em_all_hybk_info():
     """下载东财所有行业板块列表"""
     save_path = f'{_BLOCK_SAVE_PATH}/行业板块'

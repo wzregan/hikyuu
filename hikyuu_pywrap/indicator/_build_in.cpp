@@ -6,6 +6,7 @@
  */
 
 #include <hikyuu/indicator/build_in.h>
+#include <hikyuu/indicator/imp/DailyInfoHelper.h>
 #include "../pybind_utils.h"
 
 namespace py = pybind11;
@@ -288,6 +289,19 @@ Indicator (*EXIST_2)(const IndParam&) = EXIST;
 Indicator (*EXIST_3)(const Indicator&, const IndParam&) = EXIST;
 Indicator (*EXIST_4)(const Indicator&, const Indicator&) = EXIST;
 Indicator (*EXIST_5)(const Indicator&, int) = EXIST;
+
+// DAILY_INFO 函数指针声明
+Indicator (*DAILY_INFO_1)(const string&) = DAILY_INFO;
+Indicator (*DAILY_INFO_2)(const string&, const string&) = DAILY_INFO;
+Indicator (*DAILY_INFO_3)(const KData&, const string&) = DAILY_INFO;
+Indicator (*DAILY_INFO_4)(const KData&, const string&, const string&) = DAILY_INFO;
+
+// MONEY_FLOW 函数指针声明
+Indicator (*MONEY_FLOW_1)(const string&) = MONEY_FLOW;
+Indicator (*MONEY_FLOW_2)(const string&, const string&) = MONEY_FLOW;
+Indicator (*MONEY_FLOW_3)(const KData&, const string&) = MONEY_FLOW;
+Indicator (*MONEY_FLOW_4)(const KData&, const string&, const string&) = MONEY_FLOW;
+
 
 Indicator (*EVERY_1)(int) = EVERY;
 Indicator (*EVERY_2)(const IndParam&) = EVERY;
@@ -1996,6 +2010,121 @@ void export_Indicator_build_in(py::module& m) {
     :param KData kdata: K线数据
     :param int ix: 历史财务信息字段索引
     :param int name: 历史财务信息字段名称)");
+
+    m.def("DAILY_INFO", DAILY_INFO_1, py::arg("field_name"));
+    m.def("DAILY_INFO", DAILY_INFO_2, py::arg("field_name"), py::arg("h5_path"));
+    m.def("DAILY_INFO", DAILY_INFO_3, py::arg("kdata"), py::arg("field_name"));
+    m.def("DAILY_INFO", DAILY_INFO_4, py::arg("kdata"), py::arg("field_name"),
+          py::arg("h5_path"),
+          R"(DAILY_INFO([kdata, field_name, h5_path])
+
+    获取股票每日基本信息（从 HDF5 文件读取）。
+    
+    支持的字段:
+      数值型 (Float32):
+        pe, float_share, total_share, total_assets, liquid_assets, fixed_assets,
+        reserved, reserved_pershare, eps, bvps, pb, undp, per_undp,
+        rev_yoy, profit_yoy, gpr, npr, holder_num
+      字符串型 (hash 转数值):
+        area, industry, name, list_date
+    
+    HDF5 数据结构: /field_name 大表
+      数值型: 每行 (trade_date, market_code, value)
+      字符串型: 每行 (trade_date, market_code, str_value)
+
+    :param KData kdata: K线数据
+    :param str field_name: 字段名称（如 'pe', 'pb', 'eps', 'industry'）
+    :param str h5_path: HDF5 文件路径（可选，默认使用 data_dir/daily_info.h5）
+    :rtype: Indicator
+
+    :example:
+        >>> # 获取 pe 指标
+        >>> ind = DAILY_INFO("pe")
+        >>> result = ind(k)
+        
+        >>> # 指定数据源
+        >>> result = DAILY_INFO(k, "eps", "/path/to/daily_info.h5"))");
+
+    m.def("clearDailyInfoCache", clearDailyInfoCache,
+          R"(clearDailyInfoCache()
+
+    清除每日基本信息缓存。当数据文件更新后调用。)");
+
+    m.def("loadDailyInfoStrFromH5", loadDailyInfoStrFromH5,
+          py::arg("h5_path"), py::arg("market_code"), py::arg("field_name"),
+          R"(loadDailyInfoStrFromH5(h5_path, market_code, field_name)
+
+    从 HDF5 大表中读取指定股票的字符串字段数据（返回原始字符串）。
+
+    仅支持字符串型字段: area, industry, name, list_date。
+    数值型字段请使用 DAILY_INFO 指标。
+
+    :param str h5_path: HDF5 文件路径
+    :param str market_code: 股票代码 (小写格式, 如 sz000001)
+    :param str field_name: 字段名 (area, industry, name, list_date)
+    :return: 日期-字符串对的列表，按日期升序
+    :rtype: list[(Datetime, str)]
+
+    示例::
+
+        >>> data = loadDailyInfoStrFromH5("/path/to/daily_info.h5", "sz000001", "industry")
+        >>> for dt, val in data[:3]:
+        ...     print(dt, val)
+    )");
+
+    m.def("DAILY_INFO_STR", DAILY_INFO_STR,
+          py::arg("hash_val"),
+          R"(DAILY_INFO_STR(hash_val)
+
+    通过 hash 值反查 DAILY_INFO 字符串字段的原始字符串。
+
+    需要先对字符串字段（area, industry, name, list_date）调用过 DAILY_INFO 指标后才能查到。
+
+    :param float hash_val: 由 DAILY_INFO 指标返回的 hash 值
+    :return: 对应的原始字符串，未找到时返回空字符串
+    :rtype: str
+
+    示例::
+
+        >>> ind = DAILY_INFO(k, "industry")
+        >>> hash_val = ind[0]
+        >>> name = DAILY_INFO_STR(hash_val)
+        >>> print(name)  # 输出如: 银行
+    )");
+
+    m.def("MONEY_FLOW", MONEY_FLOW_1, py::arg("field_name"));
+    m.def("MONEY_FLOW", MONEY_FLOW_2, py::arg("field_name"), py::arg("h5_path"));
+    m.def("MONEY_FLOW", MONEY_FLOW_3, py::arg("kdata"), py::arg("field_name"));
+    m.def("MONEY_FLOW", MONEY_FLOW_4, py::arg("kdata"), py::arg("field_name"),
+          py::arg("h5_path"),
+          R"(MONEY_FLOW([kdata, field_name, h5_path])
+
+    获取股票资金流向指标（从 HDF5 文件读取）。
+    
+    支持的字段 (18个，全部为 Float32):
+      小单: buy_sm_vol, buy_sm_amount, sell_sm_vol, sell_sm_amount
+      中单: buy_md_vol, buy_md_amount, sell_md_vol, sell_md_amount
+      大单: buy_lg_vol, buy_lg_amount, sell_lg_vol, sell_lg_amount
+      特大单: buy_elg_vol, buy_elg_amount, sell_elg_vol, sell_elg_amount
+      净流入: net_mf_vol, net_mf_amount
+
+    其中 vol 为量（手），amount 为金额（万元）。
+
+    :param KData kdata: K线数据
+    :param str field_name: 字段名称（如 'net_mf_amount', 'buy_lg_vol'）
+    :param str h5_path: HDF5 文件路径（可选，默认使用 data_dir/moneyflow.h5）
+    :rtype: Indicator
+
+    :example:
+        >>> # 获取净流入额
+        >>> ind = MONEY_FLOW("net_mf_amount")
+        >>> result = ind(k)
+        
+        >>> # 直接传入 KData
+        >>> result = MONEY_FLOW(k, "buy_lg_amount")
+        
+        >>> # 指定数据源
+        >>> result = MONEY_FLOW(k, "net_mf_vol", "/path/to/moneyflow.h5"))");
 
     m.def("BLOCKSETNUM", py::overload_cast<const Block&>(BLOCKSETNUM), py::arg("block"));
     m.def("BLOCKSETNUM", py::overload_cast<const Block&, const KQuery&>(BLOCKSETNUM),
