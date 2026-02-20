@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hikyuu 回测数据可视化平台</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Ant Design CSS -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/antd@5/dist/reset.css">
+
+    <!-- 自定义样式 -->
+    <link rel="stylesheet" href="css/theme.css">
+
+    <!-- React 18 -->
+    <script crossorigin src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+
+    <!-- Babel Standalone (浏览器端编译 JSX) -->
+    <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7/babel.min.js"></script>
+
+    <!-- Ant Design JS -->
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1/dayjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1/locale/zh-cn.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/customParseFormat.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/weekday.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/localeData.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/weekOfYear.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/weekYear.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/advancedFormat.js"></script>
+    <script>
+        dayjs.locale('zh-cn');
+        dayjs.extend(dayjs_plugin_customParseFormat);
+        dayjs.extend(dayjs_plugin_weekday);
+        dayjs.extend(dayjs_plugin_localeData);
+        dayjs.extend(dayjs_plugin_weekOfYear);
+        dayjs.extend(dayjs_plugin_weekYear);
+        dayjs.extend(dayjs_plugin_advancedFormat);
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/antd@5/dist/antd.min.js"></script>
+
+    <!-- ECharts 5 -->
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+
+    <!-- PapaParse (CSV 解析) -->
+    <script src="https://cdn.jsdelivr.net/npm/papaparse@5/papaparse.min.js"></script>
+
+    <!-- JSZip (ZIP 解压) -->
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js"></script>
+
+    <!-- Tailwind 自定义配置 -->
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        rise: '#cf1322',
+                        fall: '#3f8600',
+                        'rise-bg': '#fff1f0',
+                        'fall-bg': '#f6ffed',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-50 dark:bg-gray-900 min-h-screen transition-colors duration-300">
+    <div id="root"></div>
+
+    <!-- 缓存破坏：自动追加时间戳 -->
+    <script>
+        (function() {
+            const v = new Date().getTime();
+            const scripts = [
+                'js/utils/format.js',
+                'js/utils/api.js',
+                'js/hooks/useECharts.js',
+                'js/hooks/useBacktestData.js',
+                'js/hooks/useMultiStrategy.js',
+                'js/components/Loading.jsx',
+                'js/components/ErrorBoundary.jsx',
+                'js/components/MetricCard.jsx',
+                'js/components/DataLoader.jsx',
+                'js/components/OverviewDashboard.jsx',
+                'js/components/PerformanceChart.jsx',
+                'js/components/AssetChart.jsx',
+                'js/components/ReturnsAnalysis.jsx',
+                'js/components/RollingIndicators.jsx',
+                'js/components/PositionAnalysis.jsx',
+                'js/components/PositionDetail.jsx',
+                'js/components/TradeRecords.jsx',
+                'js/components/KlineChart.jsx',
+                'js/components/KlinePage.jsx',
+                'js/components/StrategyCompare.jsx',
+                'js/components/Layout.jsx',
+                'js/app.jsx',
+            ];
+            scripts.forEach(function(src) {
+                document.write('<script type="text/babel" src="' + src + '?v=' + v + '"><\/script>');
+            });
+        })();
+    </script>
+</body>
+</html>

@@ -1,0 +1,364 @@
+/* ===== Hikyuu 回测可视化平台 — 主题样式 ===== */
+
+:root {
+    /* A 股涨跌配色 */
+    --color-rise: #cf1322;
+    --color-fall: #3f8600;
+    --color-rise-bg: #fff1f0;
+    --color-fall-bg: #f6ffed;
+
+    /* 品牌色 */
+    --color-primary: #1677ff;
+    --color-primary-light: #e6f4ff;
+
+    /* 亮色主题 */
+    --bg-primary: #ffffff;
+    --bg-secondary: #f5f5f5;
+    --bg-card: #ffffff;
+    --text-primary: #141414;
+    --text-secondary: #595959;
+    --text-tertiary: #8c8c8c;
+    --border-color: #f0f0f0;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 1px 6px -1px rgba(0, 0, 0, 0.02), 0 2px 4px rgba(0, 0, 0, 0.02);
+
+    /* ECharts 颜色序列 */
+    --chart-color-1: #5470c6;
+    --chart-color-2: #91cc75;
+    --chart-color-3: #fac858;
+    --chart-color-4: #ee6666;
+    --chart-color-5: #73c0de;
+    --chart-color-6: #3ba272;
+}
+
+/* 暗色主题 */
+.dark {
+    --bg-primary: #141414;
+    --bg-secondary: #1f1f1f;
+    --bg-card: #1f1f1f;
+    --text-primary: #ffffffd9;
+    --text-secondary: #ffffffa6;
+    --text-tertiary: #ffffff73;
+    --border-color: #303030;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.16), 0 1px 6px -1px rgba(0, 0, 0, 0.12), 0 2px 4px rgba(0, 0, 0, 0.09);
+    --color-rise-bg: #2a1215;
+    --color-fall-bg: #162312;
+}
+
+/* ===== 全局基础样式 ===== */
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    transition: background-color 0.3s, color 0.3s;
+}
+
+/* ===== 指标卡片 ===== */
+.metric-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 16px 20px;
+    box-shadow: var(--shadow-card);
+    transition: all 0.3s ease;
+    cursor: default;
+}
+
+.metric-card:hover {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+    transform: translateY(-2px);
+}
+
+.metric-card .metric-label {
+    font-size: 13px;
+    color: var(--text-tertiary);
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.metric-card .metric-value {
+    font-size: 24px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+}
+
+.metric-card .metric-value.positive {
+    color: var(--color-rise);
+}
+
+.metric-card .metric-value.negative {
+    color: var(--color-fall);
+}
+
+.metric-card .metric-value.neutral {
+    color: var(--text-primary);
+}
+
+/* ===== 策略信息头部 ===== */
+.strategy-header {
+    background: linear-gradient(135deg, #1677ff 0%, #0958d9 100%);
+    color: #fff;
+    padding: 24px 32px;
+    border-radius: 12px;
+    margin-bottom: 24px;
+}
+
+.dark .strategy-header {
+    background: linear-gradient(135deg, #1554ad 0%, #0f3d8c 100%);
+}
+
+.strategy-header h1 {
+    font-size: 24px;
+    font-weight: 700;
+    margin: 0 0 8px 0;
+}
+
+.strategy-header .meta-info {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+    font-size: 14px;
+    opacity: 0.9;
+}
+
+.strategy-header .meta-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* ===== 资金概况卡片 ===== */
+.fund-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 20px 24px;
+    box-shadow: var(--shadow-card);
+    text-align: center;
+}
+
+.fund-card .fund-label {
+    font-size: 13px;
+    color: var(--text-tertiary);
+    margin-bottom: 8px;
+}
+
+.fund-card .fund-value {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ===== Tab 过渡动画 ===== */
+.tab-content-enter {
+    opacity: 0;
+    transform: translateY(8px);
+}
+
+.tab-content-enter-active {
+    opacity: 1;
+    transform: translateY(0);
+    transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+/* ===== 图表容器 ===== */
+.chart-container {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 20px;
+    box-shadow: var(--shadow-card);
+    margin-bottom: 20px;
+}
+
+.chart-container .chart-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+/* ===== 入场动画 ===== */
+@keyframes fadeInUp {
+    from {
+        opacity: 0;
+        transform: translateY(20px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.animate-fade-in-up {
+    animation: fadeInUp 0.5s ease forwards;
+}
+
+/* 卡片交错动画延迟 */
+.metric-card:nth-child(1) { animation-delay: 0.05s; }
+.metric-card:nth-child(2) { animation-delay: 0.10s; }
+.metric-card:nth-child(3) { animation-delay: 0.15s; }
+.metric-card:nth-child(4) { animation-delay: 0.20s; }
+.metric-card:nth-child(5) { animation-delay: 0.25s; }
+.metric-card:nth-child(6) { animation-delay: 0.30s; }
+.metric-card:nth-child(7) { animation-delay: 0.35s; }
+.metric-card:nth-child(8) { animation-delay: 0.40s; }
+.metric-card:nth-child(9) { animation-delay: 0.45s; }
+.metric-card:nth-child(10) { animation-delay: 0.50s; }
+.metric-card:nth-child(11) { animation-delay: 0.55s; }
+.metric-card:nth-child(12) { animation-delay: 0.60s; }
+
+/* ===== 上传区域 ===== */
+.upload-zone {
+    border: 2px dashed var(--border-color);
+    border-radius: 12px;
+    padding: 60px 40px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.3s;
+    background: var(--bg-card);
+}
+
+.upload-zone:hover {
+    border-color: var(--color-primary);
+    background: var(--color-primary-light);
+}
+
+.dark .upload-zone:hover {
+    background: #111a2c;
+}
+
+/* ===== 欢迎页 ===== */
+.welcome-page {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 60vh;
+    text-align: center;
+}
+
+.welcome-page h2 {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-bottom: 12px;
+}
+
+.welcome-page p {
+    font-size: 16px;
+    color: var(--text-secondary);
+    margin-bottom: 32px;
+}
+
+/* ===== 持仓表格行高亮 ===== */
+.row-profit {
+    background-color: var(--color-rise-bg) !important;
+}
+
+.row-loss {
+    background-color: var(--color-fall-bg) !important;
+}
+
+/* ===== 响应式布局 ===== */
+@media (max-width: 768px) {
+    .strategy-header {
+        padding: 16px 20px;
+    }
+    .strategy-header h1 {
+        font-size: 18px;
+    }
+    .strategy-header .meta-info {
+        gap: 12px;
+        font-size: 12px;
+    }
+    .metric-card .metric-value {
+        font-size: 18px;
+    }
+}
+
+/* ===== Ant Design Tabs 美化 ===== */
+.ant-tabs-nav {
+    margin-bottom: 20px !important;
+}
+
+/* Tab 导航栏背景 */
+.ant-tabs-nav::before {
+    border-bottom: none !important;
+}
+
+.ant-tabs > .ant-tabs-nav .ant-tabs-nav-wrap {
+    background: var(--bg-card);
+    border-radius: 12px;
+    padding: 4px;
+    border: 1px solid var(--border-color);
+    box-shadow: var(--shadow-card);
+}
+
+/* 隐藏默认的底部指示线 */
+.ant-tabs-ink-bar {
+    display: none !important;
+}
+
+/* 每个 Tab 项 */
+.ant-tabs .ant-tabs-tab {
+    padding: 8px 18px !important;
+    margin: 0 2px !important;
+    border-radius: 8px !important;
+    transition: all 0.3s cubic-bezier(0.645, 0.045, 0.355, 1) !important;
+    font-weight: 500 !important;
+    font-size: 14px !important;
+}
+
+/* Tab hover 效果 */
+.ant-tabs .ant-tabs-tab:hover {
+    background: rgba(0, 0, 0, 0.04) !important;
+}
+
+.dark .ant-tabs .ant-tabs-tab:hover {
+    background: rgba(255, 255, 255, 0.06) !important;
+}
+
+/* 选中态 Tab — 柔和底色 */
+.ant-tabs .ant-tabs-tab-active {
+    background: rgba(0, 0, 0, 0.06) !important;
+}
+
+.ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
+    color: var(--text-primary) !important;
+    font-weight: 600 !important;
+}
+
+/* 暗色模式下选中态 */
+.dark .ant-tabs .ant-tabs-tab-active {
+    background: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* 未选中 Tab 文字颜色 */
+.ant-tabs .ant-tabs-tab .ant-tabs-tab-btn {
+    color: var(--text-tertiary) !important;
+    transition: color 0.3s !important;
+}
+
+/* 修复 antd Table header 与 body 对齐 */
+.ant-table-header {
+    overflow: hidden !important;
+}
+
+.ant-table-body {
+    overflow-x: auto !important;
+}
+
+.ant-table-header table,
+.ant-table-body table {
+    table-layout: fixed !important;
+}
+
+/* 表格涨跌色 */
+.text-rise { color: var(--color-rise); }
+.text-fall { color: var(--color-fall); }
