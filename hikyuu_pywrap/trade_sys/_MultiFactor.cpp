@@ -319,6 +319,16 @@ void export_MultiFactor(py::module& m) {
     :rtype: list
     :return: list IndicatorList stks x inds)")
 
+  .def("get_src_scores", &MultiFactorBase::getSrcScores, py::arg("date"), py::arg("ind_name"),
+           R"(get_src_scores(self, date, ind_name)
+
+    根据原始因子名称获取指定日期的单因子截面数据，已按降序排列。
+
+    :param Datetime date: 指定日期
+    :param str ind_name: 原始因子的 name（即 Indicator::name()，如 "EXP_WGT_RETURN_60"）
+    :return: ScoreRecordList，若名称不存在或日期不存在则返回空列表
+    :rtype: ScoreRecordList)")
+
         DEF_PICKLE(MultiFactorPtr);
 
     m.def("MF_EqualWeight", py::overload_cast<>(MF_EqualWeight));

@@ -173,6 +173,7 @@ void MultiFactorBase::reset() {
     m_all_factors = {};
     m_date_index = {};
     m_stk_factor_by_date = {};
+    m_src_factor_by_date = {};
     m_ic = {};
     m_calculated = false;
 }
@@ -434,6 +435,19 @@ const vector<ScoreRecordList>& MultiFactorBase::getAllScores() {
         calculate();
     }
     return m_stk_factor_by_date;
+}
+
+ScoreRecordList MultiFactorBase::getSrcScores(const Datetime& date, const string& ind_name) {
+    if (!m_calculated) {
+        calculate();
+    }
+    ScoreRecordList ret;
+    const auto src_iter = m_src_factor_by_date.find(ind_name);
+    HKU_IF_RETURN(src_iter == m_src_factor_by_date.cend(), ret);
+    const auto date_iter = m_date_index.find(date);
+    HKU_IF_RETURN(date_iter == m_date_index.cend(), ret);
+    ret = src_iter->second[date_iter->second];
+    return ret;
 }
 
 Indicator MultiFactorBase::getIC(int ndays) {
@@ -790,7 +804,7 @@ vector<IndicatorList> MultiFactorBase::getAllSrcFactors() {
     return all_stk_inds;
 }
 
-void MultiFactorBase::_buildIndex() {
+void MultiFactorBase::_buildIndex(const vector<IndicatorList>& all_stk_inds) {
     size_t stk_count = m_stks.size();
     for (size_t i = 0; i < stk_count; i++) {
         m_stk_map[m_stks[i]] = i;
@@ -849,6 +863,82 @@ void MultiFactorBase::_buildIndex() {
           },
           100);
     }
+
+    // 构建单因子截面缓存: ind_name -> vector<ScoreRecordList>(按日期索引)
+    if (!all_stk_inds.empty()) {
+        size_t ind_count = m_inds.size();
+
+        // 初始化每个因子的截面列表
+        for (size_t ii = 0; ii < ind_count; ii++) {
+            const string& ind_name = m_inds[ii].name();
+            auto& src_by_date = m_src_factor_by_date[ind_name];
+            src_by_date.resize(days_total);
+            for (size_t di = 0; di < days_total; di++) {
+                src_by_date[di].resize(stk_count);
+            }
+        }
+
+        // 填充单因子截面数据
+        global_parallel_for_index_void(
+          0, stk_count, [this, &all_stk_inds, days_total, ind_count](size_t j) {
+              const auto& stk = m_stks[j];
+              for (size_t ii = 0; ii < ind_count; ii++) {
+                  const string& ind_name = m_inds[ii].name();
+                  const auto* data = all_stk_inds[j][ii].data();
+                  auto& src_by_date = m_src_factor_by_date[ind_name];
+                  for (size_t di = 0; di < days_total; di++) {
+                      src_by_date[di][j] = ScoreRecord(stk, data[di]);
+                  }
+              }
+          });
+
+        // 对单因子截面按 mode 参数决定排序方式（与合成因子截面保持一致）
+        int mode = getParam<int>("mode");
+        if (0 == mode) {
+            for (size_t ii = 0; ii < ind_count; ii++) {
+                const string& ind_name = m_inds[ii].name();
+                auto& src_by_date = m_src_factor_by_date[ind_name];
+                global_parallel_for_index_void(
+                  0, days_total,
+                  [&src_by_date](size_t di) {
+                      std::sort(src_by_date[di].begin(), src_by_date[di].end(),
+                                [](const ScoreRecord& a, const ScoreRecord& b) {
+                                    if (std::isnan(a.value) && std::isnan(b.value)) {
+                                        return false;
+                                    } else if (!std::isnan(a.value) && std::isnan(b.value)) {
+                                        return true;
+                                    } else if (std::isnan(a.value) && !std::isnan(b.value)) {
+                                        return false;
+                                    }
+                                    return a.value > b.value;
+                                });
+                  },
+                  100);
+            }
+        } else if (1 == mode) {
+            for (size_t ii = 0; ii < ind_count; ii++) {
+                const string& ind_name = m_inds[ii].name();
+                auto& src_by_date = m_src_factor_by_date[ind_name];
+                global_parallel_for_index_void(
+                  0, days_total,
+                  [&src_by_date](size_t di) {
+                      std::sort(src_by_date[di].begin(), src_by_date[di].end(),
+                                [](const ScoreRecord& a, const ScoreRecord& b) {
+                                    if (std::isnan(a.value) && std::isnan(b.value)) {
+                                        return false;
+                                    } else if (!std::isnan(a.value) && std::isnan(b.value)) {
+                                        return true;
+                                    } else if (std::isnan(a.value) && !std::isnan(b.value)) {
+                                        return false;
+                                    }
+                                    return a.value < b.value;
+                                });
+                  },
+                  100);
+            }
+        }
+        // mode == 2: 不排序，保持原始顺序
+    }
 }
 
 void MultiFactorBase::calculate() {
@@ -862,21 +952,21 @@ void MultiFactorBase::calculate() {
             vector<IndicatorList> all_stk_inds = getAllSrcFactors();
 
             if (m_inds.size() == 1) {
-                // 直接使用原始因子
+                // 直接使用原始因子（保留副本供 _buildIndex 使用，之后再 move）
                 size_t stk_count = m_stks.size();
                 m_all_factors.resize(stk_count);
                 for (size_t i = 0; i < stk_count; i++) {
-                    m_all_factors[i] = std::move(all_stk_inds[i][0]);
+                    m_all_factors[i] = all_stk_inds[i][0];
                 }
 
             } else {
                 // 计算每支证券调整后的合成因子
                 m_all_factors = _calculate(all_stk_inds);
             }
-        }
 
-        // 计算完成后创建截面索引
-        _buildIndex();
+            // 计算完成后创建截面索引（同时传入原始因子数据构建单因子截面缓存）
+            _buildIndex(all_stk_inds);
+        }
 
     } catch (const std::exception& e) {
         HKU_ERROR(e.what());

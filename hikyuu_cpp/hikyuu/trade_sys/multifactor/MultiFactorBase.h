@@ -116,6 +116,14 @@ public:
     const vector<ScoreRecordList>& getAllScores();
 
     /**
+     * 根据原始因子名称获取指定日期的单因子截面数据，已按降序排列
+     * @param date 指定日期
+     * @param ind_name 原始因子的 name（即 Indicator::name()）
+     * @return ScoreRecordList，若名称不存在或日期不存在则返回空列表
+     */
+    ScoreRecordList getSrcScores(const Datetime& date, const string& ind_name);
+
+    /**
      * 获取合成因子的IC, 长度与参考日期同 (非严格IC模式)
      * @note ndays 对于使用 IC/ICIR 加权的新因子，最好保持好 ic_n 一致，
      *       但对于等权计算的新因子，不一定非要使用 ic_n 计算。
@@ -181,7 +189,7 @@ private:
     // 构造每个指标构造行业哑变量，以便进行行业中性化处理
     unordered_map<string, PriceList> _buildDummyIndex();
 
-    void _buildIndex();  // 计算完成后创建截面索引
+    void _buildIndex(const vector<IndicatorList>& all_stk_inds);  // 计算完成后创建截面索引
 
     void _checkData();
 
@@ -208,6 +216,8 @@ protected:
     IndicatorList m_all_factors;             // 保存所有证券合成后的新因子
     unordered_map<Datetime, size_t> m_date_index;
     vector<ScoreRecordList> m_stk_factor_by_date;
+    // 单因子截面缓存: ind_name -> vector<ScoreRecordList> (按日期索引)
+    unordered_map<string, vector<ScoreRecordList>> m_src_factor_by_date;
     Indicator m_ic;
 
 private:
