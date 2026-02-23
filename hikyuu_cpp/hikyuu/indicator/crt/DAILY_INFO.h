@@ -14,12 +14,10 @@ namespace hku {
 
 /**
  * 获取股票每日基本信息指标
- * 从 HDF5 文件读取股票每日基本信息
- *
- * HDF5 文件结构: /field_name 大表
+ * 从 SQLite 数据库读取股票每日基本信息
  *
  * 支持的字段:
- *   数值型 (Float32): pe, float_share, total_share, total_assets, liquid_assets,
+ *   数值型: pe, float_share, total_share, total_assets, liquid_assets,
  *     fixed_assets, reserved, reserved_pershare, eps, bvps, pb, undp, per_undp,
  *     rev_yoy, profit_yoy, gpr, npr, holder_num
  *   字符串型 (hash 转数值): area, industry, name, list_date
@@ -30,13 +28,13 @@ namespace hku {
 Indicator HKU_API DAILY_INFO(const string& field_name);
 
 /**
- * 获取股票每日基本信息指标（指定 HDF5 文件路径）
+ * 获取股票每日基本信息指标（指定 SQLite 数据库路径）
  *
  * @param field_name 字段名
- * @param h5_path HDF5 文件路径
+ * @param db_path SQLite 数据库文件路径
  * @return Indicator 指标对象
  */
-Indicator HKU_API DAILY_INFO(const string& field_name, const string& h5_path);
+Indicator HKU_API DAILY_INFO(const string& field_name, const string& db_path);
 
 /**
  * 获取股票每日基本信息指标（指定 K 线数据）
@@ -48,14 +46,14 @@ Indicator HKU_API DAILY_INFO(const string& field_name, const string& h5_path);
 Indicator HKU_API DAILY_INFO(const KData& k, const string& field_name);
 
 /**
- * 获取股票每日基本信息指标（指定 K 线数据和 HDF5 文件路径）
+ * 获取股票每日基本信息指标（指定 K 线数据和 SQLite 数据库路径）
  *
  * @param k K 线数据
  * @param field_name 字段名
- * @param h5_path HDF5 文件路径
+ * @param db_path SQLite 数据库文件路径
  * @return Indicator 指标对象
  */
-Indicator HKU_API DAILY_INFO(const KData& k, const string& field_name, const string& h5_path);
+Indicator HKU_API DAILY_INFO(const KData& k, const string& field_name, const string& db_path);
 
 /**
  * 通过 hash 值反查 DAILY_INFO 字符串字段的原始字符串

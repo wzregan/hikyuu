@@ -590,6 +590,8 @@ void HKU_API clearDailyInfoCache() {
     g_str_cache.clear();
     g_h5file_cache.clear();
 #endif
+    // 同时清理 IDailyInfo 的 SQLite 缓存
+    clearDailyInfoSQLiteCache();
 }
 
 }  // namespace hku

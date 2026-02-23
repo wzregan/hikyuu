@@ -2012,29 +2012,25 @@ void export_Indicator_build_in(py::module& m) {
     :param int name: 历史财务信息字段名称)");
 
     m.def("DAILY_INFO", DAILY_INFO_1, py::arg("field_name"));
-    m.def("DAILY_INFO", DAILY_INFO_2, py::arg("field_name"), py::arg("h5_path"));
+    m.def("DAILY_INFO", DAILY_INFO_2, py::arg("field_name"), py::arg("db_path"));
     m.def("DAILY_INFO", DAILY_INFO_3, py::arg("kdata"), py::arg("field_name"));
     m.def("DAILY_INFO", DAILY_INFO_4, py::arg("kdata"), py::arg("field_name"),
-          py::arg("h5_path"),
-          R"(DAILY_INFO([kdata, field_name, h5_path])
+          py::arg("db_path"),
+          R"(DAILY_INFO([kdata, field_name, db_path])
 
-    获取股票每日基本信息（从 HDF5 文件读取）。
+    获取股票每日基本信息（从 SQLite 数据库读取）。
     
     支持的字段:
-      数值型 (Float32):
+      数值型:
         pe, float_share, total_share, total_assets, liquid_assets, fixed_assets,
         reserved, reserved_pershare, eps, bvps, pb, undp, per_undp,
         rev_yoy, profit_yoy, gpr, npr, holder_num
       字符串型 (hash 转数值):
         area, industry, name, list_date
-    
-    HDF5 数据结构: /field_name 大表
-      数值型: 每行 (trade_date, market_code, value)
-      字符串型: 每行 (trade_date, market_code, str_value)
 
     :param KData kdata: K线数据
     :param str field_name: 字段名称（如 'pe', 'pb', 'eps', 'industry'）
-    :param str h5_path: HDF5 文件路径（可选，默认使用 data_dir/daily_info.h5）
+    :param str db_path: SQLite 数据库路径（可选，默认使用 data_dir/daily_info.db）
     :rtype: Indicator
 
     :example:
@@ -2043,34 +2039,15 @@ void export_Indicator_build_in(py::module& m) {
         >>> result = ind(k)
         
         >>> # 指定数据源
-        >>> result = DAILY_INFO(k, "eps", "/path/to/daily_info.h5"))");
+        >>> result = DAILY_INFO(k, "eps", "/path/to/daily_info.db"))");
 
     m.def("clearDailyInfoCache", clearDailyInfoCache,
           R"(clearDailyInfoCache()
 
     清除每日基本信息缓存。当数据文件更新后调用。)");
 
-    m.def("loadDailyInfoStrFromH5", loadDailyInfoStrFromH5,
-          py::arg("h5_path"), py::arg("market_code"), py::arg("field_name"),
-          R"(loadDailyInfoStrFromH5(h5_path, market_code, field_name)
-
-    从 HDF5 大表中读取指定股票的字符串字段数据（返回原始字符串）。
-
-    仅支持字符串型字段: area, industry, name, list_date。
-    数值型字段请使用 DAILY_INFO 指标。
-
-    :param str h5_path: HDF5 文件路径
-    :param str market_code: 股票代码 (小写格式, 如 sz000001)
-    :param str field_name: 字段名 (area, industry, name, list_date)
-    :return: 日期-字符串对的列表，按日期升序
-    :rtype: list[(Datetime, str)]
-
-    示例::
-
-        >>> data = loadDailyInfoStrFromH5("/path/to/daily_info.h5", "sz000001", "industry")
-        >>> for dt, val in data[:3]:
-        ...     print(dt, val)
-    )");
+    // loadDailyInfoStrFromH5 已移除（数据源已切换为 SQLite）
+    // 字符串字段请使用 DAILY_INFO 指标 + DAILY_INFO_STR 反查
 
     m.def("DAILY_INFO_STR", DAILY_INFO_STR,
           py::arg("hash_val"),

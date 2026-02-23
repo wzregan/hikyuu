@@ -8,15 +8,14 @@
 #pragma once
 
 #include "../Indicator.h"
-#include "DailyInfoHelper.h"
 
 namespace hku {
 
 /**
  * 每日基本信息指标
- * 从 HDF5 文件读取股票每日基本信息（如 pe, pb, eps 等）
+ * 从 SQLite 数据库 (daily_info.db) 读取股票每日基本信息（如 pe, pb, eps 等）
  *
- * 支持 daily_info.h5 中的所有字段:
+ * 支持 bak_basic 表中的所有字段:
  *   数值型: pe, float_share, total_share, total_assets, liquid_assets, fixed_assets,
  *           reserved, reserved_pershare, eps, bvps, pb, undp, per_undp,
  *           rev_yoy, profit_yoy, gpr, npr, holder_num

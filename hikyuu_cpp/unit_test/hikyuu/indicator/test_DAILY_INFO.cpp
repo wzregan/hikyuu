@@ -166,8 +166,8 @@ TEST_CASE("test_DAILY_INFO_lazy_binding") {
     }
 }
 
-/** @par 检测点: DAILY_INFO 延迟绑定（带 h5_path）测试 */
-TEST_CASE("test_DAILY_INFO_lazy_binding_with_h5_path") {
+/** @par 检测点: DAILY_INFO 延迟绑定（带 db_path）测试 */
+TEST_CASE("test_DAILY_INFO_lazy_binding_with_db_path") {
     StockManager& sm = StockManager::instance();
     Stock stock = sm.getStock("sz000001");
     CHECK_UNARY(!stock.isNull());
@@ -181,14 +181,14 @@ TEST_CASE("test_DAILY_INFO_lazy_binding_with_h5_path") {
     }
 
     // 使用默认路径
-    string default_h5_path = sm.datadir() + "/daily_info.h5";
+    string default_db_path = sm.datadir() + "/daily_info.db";
 
-    // 延迟绑定方式（带 h5_path）
-    Indicator ind = DAILY_INFO("total_share", default_h5_path);
+    // 延迟绑定方式（带 db_path）
+    Indicator ind = DAILY_INFO("total_share", default_db_path);
     Indicator result = ind(kdata);
 
-    // 直接绑定方式（带 h5_path）
-    Indicator direct = DAILY_INFO(kdata, "total_share", default_h5_path);
+    // 直接绑定方式（带 db_path）
+    Indicator direct = DAILY_INFO(kdata, "total_share", default_db_path);
 
     CHECK_EQ(result.size(), direct.size());
     CHECK_EQ(result.discard(), direct.discard());
@@ -231,8 +231,8 @@ TEST_CASE("test_DAILY_INFO_invalid_field") {
     CHECK_EQ(result.discard(), kdata.size());
 }
 
-/** @par 检测点: DAILY_INFO 自定义 h5_path 测试 */
-TEST_CASE("test_DAILY_INFO_custom_h5_path") {
+/** @par 检测点: DAILY_INFO 自定义 db_path 测试 */
+TEST_CASE("test_DAILY_INFO_custom_db_path") {
     StockManager& sm = StockManager::instance();
     Stock stock = sm.getStock("sz000001");
     CHECK_UNARY(!stock.isNull());
@@ -245,10 +245,10 @@ TEST_CASE("test_DAILY_INFO_custom_h5_path") {
         return;
     }
 
-    // 使用不存在的 h5 路径
-    Indicator result = DAILY_INFO(kdata, "pe", "/nonexistent/path.h5");
+    // 使用不存在的 db 路径，应该抛出异常或全部为 NaN
+    Indicator result = DAILY_INFO(kdata, "pe", "/nonexistent/path.db");
     CHECK_EQ(result.size(), kdata.size());
-    // 应该全部为 NaN
+    // 应该全部为 NaN（SQLite 打开失败会被 catch 处理）
     CHECK_EQ(result.discard(), kdata.size());
 }
 
