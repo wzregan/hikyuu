@@ -329,6 +329,82 @@ void export_MultiFactor(py::module& m) {
     :return: ScoreRecordList，若名称不存在或日期不存在则返回空列表
     :rtype: ScoreRecordList)")
 
+      .def("set_orthogonalize", &MultiFactorBase::setOrthogonalize, py::arg("enable"),
+           R"(set_orthogonalize(self, enable)
+
+    设置是否对多因子进行截面 Gram-Schmidt 正交化处理。
+
+    正交化在标准化/中性化之后执行，要求因子数量 >= 2。
+    正交化后各因子两两线性无关，可消除因子间的多重共线性。
+    因子顺序决定正交化优先级：靠前的因子保持不变，后续因子依次对前面所有因子正交。
+    若已通过 set_orthogonalize_groups 设置了分组，则按分组正交；否则所有因子作为一组。
+
+    :param bool enable: 是否启用正交化)")
+
+      .def("get_orthogonalize", &MultiFactorBase::getOrthogonalize,
+           R"(get_orthogonalize(self)
+
+    获取是否启用正交化。
+
+    :rtype: bool)")
+
+      .def(
+        "set_orthogonalize_groups",
+        [](MultiFactorBase& self, const py::sequence& groups) {
+            vector<vector<string>> c_groups;
+            c_groups.reserve(py::len(groups));
+            for (const auto& g : groups) {
+                vector<string> c_group;
+                for (const auto& name : g.cast<py::sequence>()) {
+                    c_group.push_back(name.cast<string>());
+                }
+                c_groups.push_back(std::move(c_group));
+            }
+            self.setOrthogonalizeGroups(c_groups);
+        },
+        py::arg("groups"),
+        R"(set_orthogonalize_groups(self, groups)
+
+    设置因子正交化分组。每个子列表为一组需要相互正交的因子名称，
+    子列表内因子顺序即为正交化优先级（靠前的因子保持不变）。
+    不同组之间相互独立，不做正交处理。
+    未出现在任何分组中的因子不参与正交化。
+
+    调用此接口后会自动启用正交化（等价于 set_orthogonalize(True)）。
+
+    示例::
+
+        # A、B 一组正交；C、D、E 一组正交
+        mf.set_orthogonalize_groups([["A", "B"], ["C", "D", "E"]])
+
+    :param list[list[str]] groups: 分组列表，每个子列表为一组因子名称)")
+
+      .def(
+        "get_orthogonalize_groups",
+        [](const MultiFactorBase& self) {
+            const auto& groups = self.getOrthogonalizeGroups();
+            py::list result;
+            for (const auto& g : groups) {
+                py::list group;
+                for (const auto& name : g) {
+                    group.append(name);
+                }
+                result.append(group);
+            }
+            return result;
+        },
+        R"(get_orthogonalize_groups(self)
+
+    获取因子正交化分组配置。
+
+    :return: 分组列表，每个子列表为一组因子名称
+    :rtype: list[list[str]])")
+
+      .def("clear_orthogonalize_groups", &MultiFactorBase::clearOrthogonalizeGroups,
+           R"(clear_orthogonalize_groups(self)
+
+    清除分组配置，恢复为全量正交化模式（所有因子作为一组）。)")
+
         DEF_PICKLE(MultiFactorPtr);
 
     m.def("MF_EqualWeight", py::overload_cast<>(MF_EqualWeight));

@@ -6,6 +6,7 @@
  */
 
 #include <cmath>
+#include <numeric>
 #include <Eigen/Dense>
 #include "hikyuu/utilities/thread/algorithm.h"
 #include "hikyuu/indicator/crt/ALIGN.h"
@@ -127,6 +128,7 @@ void MultiFactorBase::initParam() {
     setParam<int>("mode", 0);              // 获取截面数据时排序模式: 0-降序, 1-升序, 2-不排序
     setParam<bool>("save_all_factors", false);  // 计算完后保留所有因子数据，否则将被清除，影响
                                                 // getAllFactors/getFactor 方法
+    setParam<bool>("orthogonalize", false);  // 是否对多因子进行截面 Gram-Schmidt 正交化
 }
 
 void MultiFactorBase::baseCheckParam(const string& name) const {
@@ -210,6 +212,7 @@ MultiFactorPtr MultiFactorBase::clone() {
     }
 
     p->m_special_category = m_special_category;
+    p->m_orthogonalize_groups = m_orthogonalize_groups;
 
     p->m_calculated = false;
     // 强制重算，不克隆以下缓存，避免非线程安全
@@ -659,6 +662,145 @@ static PriceList calculate_residuals(const PriceList& y, const std::vector<Price
     return residuals;
 }
 
+/**
+ * 对多因子在每个时间截面上按分组执行 Gram-Schmidt 正交化（Eigen 向量化版本）。
+ *
+ * @param all_stk_inds [stk_count x ind_count] 的因子矩阵，原地修改
+ * @param groups 正交化分组（因子下标列表的列表）。若为空则对所有因子整体正交化。
+ *
+ * 算法：
+ *   对每组内第 k 个因子列 f_k，减去其在前 k-1 个已正交因子列上的投影：
+ *     e_k = f_k - sum_{j<k} ( (f_k ⊙ e_j).sum() / (e_j ⊙ e_j).sum() ) * e_j
+ *   其中 ⊙ 表示仅在两列均有效（非 NaN/Inf）的行上逐元素相乘。
+ *   每组第一个因子保持不变（作为基准）。
+ *
+ * 实现要点：
+ *   - 将截面数据读入 Eigen::MatrixXd（行=股票，列=因子），利用列向量运算加速内积计算。
+ *   - 用 valid_mask 矩阵（行=股票，列=因子）标记有效位置，避免 NaN 污染内积。
+ *   - 投影系数通过 Eigen select + cwiseProduct 在有效行上向量化计算。
+ *   - NaN 位置在写回时恢复为 Null<price_t>()。
+ *
+ * @note 原地修改 all_stk_inds，NaN/Inf 位置保持 NaN。
+ */
+void MultiFactorBase::_orthogonalize(vector<IndicatorList>& all_stk_inds,
+                                     const vector<vector<size_t>>& groups) {
+    size_t stk_count = all_stk_inds.size();
+    HKU_IF_RETURN(stk_count == 0, void());
+    size_t ind_count = all_stk_inds[0].size();
+    HKU_IF_RETURN(ind_count < 2, void());
+
+    size_t days_total = m_ref_dates.size();
+    price_t null_val = Null<price_t>();
+
+    global_parallel_for_index_void(
+      0, days_total, [&all_stk_inds, &groups, stk_count, ind_count, null_val](size_t di) {
+          // ---------------------------------------------------------------
+          // 1. 将当前截面数据读入 Eigen 矩阵 F（行=股票，列=因子）
+          //    同时构建 valid_mask（true 表示该位置有效）
+          // ---------------------------------------------------------------
+          Eigen::MatrixXd F(stk_count, ind_count);
+          Eigen::Matrix<bool, Eigen::Dynamic, Eigen::Dynamic> valid_mask(stk_count, ind_count);
+
+          for (size_t k = 0; k < ind_count; k++) {
+              // 将第 k 个因子的截面数据拷入临时列向量
+              Eigen::ArrayXd col(stk_count);
+              for (size_t i = 0; i < stk_count; i++) {
+                  col(i) = all_stk_inds[i][k][di];
+              }
+              // 向量化判断：isFinite() 等价于 !isnan && !isinf
+              Eigen::Array<bool, Eigen::Dynamic, 1> ok = col.isFinite();
+              // NaN/Inf 位置填 0，后续通过 mask 屏蔽
+              F.col(k) = ok.select(col, 0.0);
+              valid_mask.col(k) = ok;
+          }
+
+          // ---------------------------------------------------------------
+          // 2. 对每个分组独立执行 Gram-Schmidt 正交化
+          // ---------------------------------------------------------------
+          for (const auto& group : groups) {
+              size_t g_size = group.size();
+              if (g_size < 2) {
+                  continue;
+              }
+
+              // E 存储组内已正交化的因子列（仅有效行参与计算，无效行保持 0）
+              // E_valid[j] 为第 j 列的有效 mask（与 valid_mask 列对应）
+              Eigen::MatrixXd E(stk_count, g_size);
+              Eigen::Matrix<bool, Eigen::Dynamic, Eigen::Dynamic> E_valid(stk_count, g_size);
+
+              // 组内第一个因子直接作为基准
+              E.col(0) = F.col(group[0]);
+              E_valid.col(0) = valid_mask.col(group[0]);
+
+              for (size_t ki = 1; ki < g_size; ki++) {
+                  size_t k = group[ki];
+                  E.col(ki) = F.col(k);
+                  E_valid.col(ki) = valid_mask.col(k);
+
+                  // 对前 ki 个已正交因子逐一做投影并减去
+                  for (size_t ji = 0; ji < ki; ji++) {
+                      // 两列均有效的行才参与内积计算
+                      // joint_valid[i] = E_valid(i,ki) && E_valid(i,ji)
+                      Eigen::Array<bool, Eigen::Dynamic, 1> joint_valid =
+                        E_valid.col(ki).array() && E_valid.col(ji).array();
+
+                      // 利用 Eigen select 将无效行置 0，再求和得到内积
+                      Eigen::ArrayXd ek_masked =
+                        joint_valid.select(E.col(ki).array(), 0.0);
+                      Eigen::ArrayXd ej_masked =
+                        joint_valid.select(E.col(ji).array(), 0.0);
+
+                      double dot_fk_ej = (ek_masked * ej_masked).sum();
+                      double dot_ej_ej = (ej_masked * ej_masked).sum();
+
+                      if (dot_ej_ej < 1e-15) {
+                          continue;  // E[ji] 退化，跳过
+                      }
+
+                      double proj = dot_fk_ej / dot_ej_ej;
+
+                      // 向量化投影减法：
+                      //   - ki 有效 && ji 有效  → E[ki] -= proj * E[ji]
+                      //   - ki 有效 && ji 无效  → E[ki] 置 0，E_valid[ki] 置 false
+                      //   - ki 无效             → 不动
+                      Eigen::Array<bool, Eigen::Dynamic, 1> ki_valid_arr =
+                        E_valid.col(ki).array();
+                      Eigen::Array<bool, Eigen::Dynamic, 1> ji_valid_arr =
+                        E_valid.col(ji).array();
+
+                      // ki 有效但 ji 无效的行 → ki 变无效
+                      Eigen::Array<bool, Eigen::Dynamic, 1> ki_becomes_invalid =
+                        ki_valid_arr && !ji_valid_arr;
+                      // 两者均有效的行 → 做投影减法
+                      Eigen::Array<bool, Eigen::Dynamic, 1> both_valid =
+                        ki_valid_arr && ji_valid_arr;
+
+                      // 向量化减法（无效行保持原值）
+                      E.col(ki).array() =
+                        both_valid.select(E.col(ki).array() - proj * E.col(ji).array(),
+                                          E.col(ki).array());
+                      // ki 有效但 ji 无效的行置 0
+                      E.col(ki).array() = ki_becomes_invalid.select(0.0, E.col(ki).array());
+                      // 更新 valid mask：ki 有效但 ji 无效的行变为无效
+                      E_valid.col(ki).array() = (ki_valid_arr && !ki_becomes_invalid);
+                  }
+              }
+
+              // ---------------------------------------------------------------
+              // 3. 将组内正交化结果写回 all_stk_inds
+              //    无效位置恢复为 Null<price_t>()
+              // ---------------------------------------------------------------
+              for (size_t ki = 0; ki < g_size; ki++) {
+                  size_t k = group[ki];
+                  for (size_t i = 0; i < stk_count; i++) {
+                      all_stk_inds[i][k].data()[di] =
+                        E_valid(i, ki) ? E(i, ki) : null_val;
+                  }
+              }
+          }
+      });
+}
+
 vector<IndicatorList> MultiFactorBase::getAllSrcFactors() {
     vector<IndicatorList> all_stk_inds;
     size_t stk_count = m_stks.size();
@@ -744,7 +886,7 @@ vector<IndicatorList> MultiFactorBase::getAllSrcFactors() {
 #endif
       });
 
-    // 时间截面标准化/归一化
+    // 时间截面标准化/归一化/中性化
     if (m_norm || !m_special_category.empty() || !m_special_style_inds.empty()) {
         unordered_map<string, PriceList> ind_dummy_dict = _buildDummyIndex();
         global_parallel_for_index_void(
@@ -799,6 +941,45 @@ vector<IndicatorList> MultiFactorBase::getAllSrcFactors() {
                   }
               }
           });
+    }
+
+    // 因子正交化（在标准化/中性化之后执行）
+    if (getParam<bool>("orthogonalize") && all_stk_inds[0].size() >= 2) {
+        size_t ind_count = all_stk_inds[0].size();
+
+        // 将因子名称分组转换为下标分组
+        vector<vector<size_t>> index_groups;
+        if (!m_orthogonalize_groups.empty()) {
+            // 构建因子名称 -> 下标的映射
+            unordered_map<string, size_t> name_to_idx;
+            for (size_t k = 0; k < ind_count; k++) {
+                name_to_idx[all_stk_inds[0][k].name()] = k;
+            }
+            for (const auto& name_group : m_orthogonalize_groups) {
+                vector<size_t> idx_group;
+                idx_group.reserve(name_group.size());
+                for (const auto& name : name_group) {
+                    auto it = name_to_idx.find(name);
+                    if (it != name_to_idx.end()) {
+                        idx_group.push_back(it->second);
+                    } else {
+                        HKU_WARN("orthogonalize_groups: factor '{}' not found, skipped!", name);
+                    }
+                }
+                if (idx_group.size() >= 2) {
+                    index_groups.push_back(std::move(idx_group));
+                }
+            }
+        } else {
+            // 未设置分组，所有因子作为一组
+            vector<size_t> all_idx(ind_count);
+            std::iota(all_idx.begin(), all_idx.end(), 0);
+            index_groups.push_back(std::move(all_idx));
+        }
+
+        if (!index_groups.empty()) {
+            _orthogonalize(all_stk_inds, index_groups);
+        }
     }
 
     return all_stk_inds;

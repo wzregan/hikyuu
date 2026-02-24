@@ -163,6 +163,48 @@ public:
     void addSpecialNormalize(const string& name, NormalizePtr norm, const string& category = "",
                              const IndicatorList& style_inds = IndicatorList());
 
+    /**
+     * 设置是否对多因子进行截面正交化处理（Gram-Schmidt 正交化）
+     * @note 正交化在标准化/中性化之后执行，要求因子数量 >= 2。
+     *       正交化后各因子两两线性无关，可消除因子间的多重共线性。
+     *       因子顺序决定正交化优先级：靠前的因子保持不变，后续因子依次对前面所有因子正交。
+     *       若已通过 setOrthogonalizeGroups 设置了分组，则按分组正交；否则所有因子作为一组。
+     * @param enable 是否启用正交化，默认 false
+     */
+    void setOrthogonalize(bool enable) {
+        setParam<bool>("orthogonalize", enable);
+    }
+
+    /** 获取是否启用正交化 */
+    bool getOrthogonalize() const {
+        return getParam<bool>("orthogonalize");
+    }
+
+    /**
+     * 设置因子正交化分组。每个子列表为一组需要相互正交的因子名称，
+     * 子列表内因子顺序即为正交化优先级（靠前的因子保持不变）。
+     * 不同组之间相互独立，不做正交处理。
+     * 未出现在任何分组中的因子不参与正交化。
+     * @note 调用此接口后会自动启用正交化（等价于 setOrthogonalize(true)）。
+     * @param groups 分组列表，例如 {{"A","B"}, {"C","D","E"}} 表示 A/B 一组，C/D/E 一组
+     */
+    void setOrthogonalizeGroups(const vector<vector<string>>& groups) {
+        m_orthogonalize_groups = groups;
+        setParam<bool>("orthogonalize", true);
+        m_calculated = false;
+    }
+
+    /** 获取因子正交化分组配置 */
+    const vector<vector<string>>& getOrthogonalizeGroups() const {
+        return m_orthogonalize_groups;
+    }
+
+    /** 清除分组配置（恢复为全量正交化模式） */
+    void clearOrthogonalizeGroups() {
+        m_orthogonalize_groups.clear();
+        m_calculated = false;
+    }
+
     void reset();
 
     typedef std::shared_ptr<MultiFactorBase> MultiFactorPtr;
@@ -191,6 +233,15 @@ private:
 
     void _buildIndex(const vector<IndicatorList>& all_stk_inds);  // 计算完成后创建截面索引
 
+    /**
+     * 对 all_stk_inds 中的多因子在每个时间截面上执行 Gram-Schmidt 正交化。
+     * 正交化在标准化/中性化之后、合成因子计算之前执行。
+     * @param all_stk_inds [stk_count x ind_count] 的因子矩阵，原地修改
+     * @param groups 正交化分组（因子下标列表的列表）。若为空则对所有因子整体正交化。
+     */
+    void _orthogonalize(vector<IndicatorList>& all_stk_inds,
+                        const vector<vector<size_t>>& groups);
+
     void _checkData();
 
 protected:
@@ -209,6 +260,7 @@ protected:
     unordered_map<string, string> m_special_category;  // 对特定指标执行行业中性化时指定的板块分类
     unordered_map<string, IndicatorList>
       m_special_style_inds;  // 对特定指标执行风格因子中性化时指定的风格因子
+    vector<vector<string>> m_orthogonalize_groups;  // 正交化分组（因子名称），空表示全量正交化
 
     // 以下变量为计算后生成
     DatetimeList m_ref_dates;  // 依据参考证券和query计算的参考日期，合成因子和该日期对齐
