@@ -12,6 +12,7 @@
 #if HKU_ENABLE_HDF5_KDATA
 #include <H5Cpp.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <shared_mutex>
 #include "hikyuu/data_driver/kdata/hdf5/H5Record.h"
 #endif
@@ -80,6 +81,18 @@ static std::shared_mutex g_str_cache_mutex;
 static std::unordered_map<std::string, H5FilePtr> g_h5file_cache;
 static std::shared_mutex g_h5file_mutex;
 
+// 已全量加载标记: (h5_path + "\t" + field_name) -> true
+// 用于区分"该 field 已全量加载但某个 market_code 确实不存在" vs "尚未加载"
+static std::unordered_set<std::string> g_loaded_fields;
+static std::shared_mutex g_loaded_fields_mutex;
+
+static std::unordered_set<std::string> g_str_loaded_fields;
+static std::shared_mutex g_str_loaded_fields_mutex;
+
+static inline std::string _makeFieldKey(const std::string& h5_path, const std::string& field_name) {
+    return h5_path + "\t" + field_name;
+}
+
 /**
  * 获取或打开 HDF5 文件
  */
@@ -120,23 +133,26 @@ static inline Datetime parseDateInt(int32_t dt) {
 }
 
 /**
- * 读取数值型字段 (value: Float32)
+ * 读取数值型字段 (value: Float32) —— 一次全表扫描，将所有 market_code 的数据全部分发到缓存
  * 采用分块读取 (Hyperslab) 方式，避免大表一次性加载导致 OOM
+ *
+ * 核心优化：
+ *   原实现每只股票都要遍历一遍完整大表 O(N×M)；
+ *   新实现只扫描一遍大表，按 market_code 分桶后一次性写入 g_cache，复杂度 O(M)。
+ *   后续任何 market_code 的查询都直接命中缓存。
  */
-static std::vector<std::pair<Datetime, price_t>> loadFloatField(
+static void loadAllFloatField(
     H5FilePtr& h5file,
-    const std::string& field_name,
-    const std::string& market_code
+    const std::string& h5_path,
+    const std::string& field_name
 ) {
-    std::vector<std::pair<Datetime, price_t>> result;
-
     H5::DataSet dataset = h5file->openDataSet(field_name);
     H5::DataSpace dataspace = dataset.getSpace();
     hsize_t dims[1];
     int ndims = dataspace.getSimpleExtentDims(dims);
 
     if (ndims < 1 || dims[0] == 0) {
-        return result;
+        return;
     }
 
     hsize_t total = dims[0];
@@ -150,9 +166,11 @@ static std::vector<std::pair<Datetime, price_t>> loadFloatField(
     comp_type.insertMember("value", HOFFSET(H5FloatRecord, value),
                            H5::PredType::NATIVE_FLOAT);
 
+    // 临时按 market_code 分桶存储
+    std::unordered_map<std::string, std::vector<std::pair<Datetime, price_t>>> all_data;
+
     // 分块读取，每次最多 50 万条（约 9MB），避免大表 OOM
     static constexpr hsize_t CHUNK_SIZE = 500000;
-    result.reserve(4096);
 
     for (hsize_t offset = 0; offset < total; offset += CHUNK_SIZE) {
         hsize_t count = std::min(CHUNK_SIZE, total - offset);
@@ -168,39 +186,43 @@ static std::vector<std::pair<Datetime, price_t>> loadFloatField(
         dataset.read(records.data(), comp_type, mem_space, file_space);
 
         for (hsize_t i = 0; i < count; ++i) {
-            if (strncmp(records[i].market_code, market_code.c_str(), 10) != 0) {
-                continue;
-            }
-
             try {
                 Datetime date = parseDateInt(records[i].datetime);
-                result.emplace_back(date, static_cast<price_t>(records[i].value));
+                std::string code(records[i].market_code,
+                                 strnlen(records[i].market_code, 10));
+                all_data[code].emplace_back(date, static_cast<price_t>(records[i].value));
             } catch (...) {
                 // 跳过无效日期
             }
         }
     }
 
-    return result;
+    // 一次性将所有 market_code 的数据写入全局缓存
+    {
+        std::unique_lock<std::shared_mutex> lock(g_cache_mutex);
+        auto& field_cache = g_cache[h5_path][field_name];
+        for (auto& [code, data] : all_data) {
+            field_cache[code] = std::move(data);
+        }
+    }
 }
 
 /**
  * 读取字符串型字段 (str_value: S20)，通过 hash 转为 price_t
+ * 一次全表扫描，将所有 market_code 的数据全部分发到缓存
  */
-static std::vector<std::pair<Datetime, price_t>> loadStr20Field(
+static void loadAllStr20Field(
     H5FilePtr& h5file,
-    const std::string& field_name,
-    const std::string& market_code
+    const std::string& h5_path,
+    const std::string& field_name
 ) {
-    std::vector<std::pair<Datetime, price_t>> result;
-
     H5::DataSet dataset = h5file->openDataSet(field_name);
     H5::DataSpace dataspace = dataset.getSpace();
     hsize_t dims[1];
     int ndims = dataspace.getSimpleExtentDims(dims);
 
     if (ndims < 1 || dims[0] == 0) {
-        return result;
+        return;
     }
 
     size_t total = dims[0];
@@ -216,42 +238,45 @@ static std::vector<std::pair<Datetime, price_t>> loadStr20Field(
     std::vector<H5Str20Record> records(total);
     dataset.read(records.data(), comp_type);
 
-    result.reserve(4096);
+    std::unordered_map<std::string, std::vector<std::pair<Datetime, price_t>>> all_data;
 
     for (size_t i = 0; i < total; ++i) {
-        if (strncmp(records[i].market_code, market_code.c_str(), 10) != 0) {
-            continue;
-        }
-
         try {
             Datetime date = parseDateInt(records[i].datetime);
-            // 字符串字段通过 hash 转换为 price_t
+            std::string code(records[i].market_code,
+                             strnlen(records[i].market_code, 10));
             std::string str_val(records[i].str_value, strnlen(records[i].str_value, 20));
-            result.emplace_back(date, static_cast<price_t>(std::hash<std::string>{}(str_val)));
+            all_data[code].emplace_back(date,
+                static_cast<price_t>(std::hash<std::string>{}(str_val)));
         } catch (...) {
         }
     }
 
-    return result;
+    {
+        std::unique_lock<std::shared_mutex> lock(g_cache_mutex);
+        auto& field_cache = g_cache[h5_path][field_name];
+        for (auto& [code, data] : all_data) {
+            field_cache[code] = std::move(data);
+        }
+    }
 }
 
 /**
  * 读取字符串型字段 (str_value: S8)，通过 hash 转为 price_t
+ * 一次全表扫描，将所有 market_code 的数据全部分发到缓存
  */
-static std::vector<std::pair<Datetime, price_t>> loadStr8Field(
+static void loadAllStr8Field(
     H5FilePtr& h5file,
-    const std::string& field_name,
-    const std::string& market_code
+    const std::string& h5_path,
+    const std::string& field_name
 ) {
-    std::vector<std::pair<Datetime, price_t>> result;
-
     H5::DataSet dataset = h5file->openDataSet(field_name);
     H5::DataSpace dataspace = dataset.getSpace();
     hsize_t dims[1];
     int ndims = dataspace.getSimpleExtentDims(dims);
 
     if (ndims < 1 || dims[0] == 0) {
-        return result;
+        return;
     }
 
     size_t total = dims[0];
@@ -267,41 +292,45 @@ static std::vector<std::pair<Datetime, price_t>> loadStr8Field(
     std::vector<H5Str8Record> records(total);
     dataset.read(records.data(), comp_type);
 
-    result.reserve(4096);
+    std::unordered_map<std::string, std::vector<std::pair<Datetime, price_t>>> all_data;
 
     for (size_t i = 0; i < total; ++i) {
-        if (strncmp(records[i].market_code, market_code.c_str(), 10) != 0) {
-            continue;
-        }
-
         try {
             Datetime date = parseDateInt(records[i].datetime);
+            std::string code(records[i].market_code,
+                             strnlen(records[i].market_code, 10));
             std::string str_val(records[i].str_value, strnlen(records[i].str_value, 8));
-            result.emplace_back(date, static_cast<price_t>(std::hash<std::string>{}(str_val)));
+            all_data[code].emplace_back(date,
+                static_cast<price_t>(std::hash<std::string>{}(str_val)));
         } catch (...) {
         }
     }
 
-    return result;
+    {
+        std::unique_lock<std::shared_mutex> lock(g_cache_mutex);
+        auto& field_cache = g_cache[h5_path][field_name];
+        for (auto& [code, data] : all_data) {
+            field_cache[code] = std::move(data);
+        }
+    }
 }
 
 /**
  * 读取字符串型字段 (str_value: S20)，返回原始字符串
+ * 一次全表扫描，将所有 market_code 的数据全部分发到字符串缓存
  */
-static std::vector<std::pair<Datetime, std::string>> loadStr20FieldAsString(
+static void loadAllStr20FieldAsString(
     H5FilePtr& h5file,
-    const std::string& field_name,
-    const std::string& market_code
+    const std::string& h5_path,
+    const std::string& field_name
 ) {
-    std::vector<std::pair<Datetime, std::string>> result;
-
     H5::DataSet dataset = h5file->openDataSet(field_name);
     H5::DataSpace dataspace = dataset.getSpace();
     hsize_t dims[1];
     int ndims = dataspace.getSimpleExtentDims(dims);
 
     if (ndims < 1 || dims[0] == 0) {
-        return result;
+        return;
     }
 
     size_t total = dims[0];
@@ -317,41 +346,44 @@ static std::vector<std::pair<Datetime, std::string>> loadStr20FieldAsString(
     std::vector<H5Str20Record> records(total);
     dataset.read(records.data(), comp_type);
 
-    result.reserve(4096);
+    std::unordered_map<std::string, std::vector<std::pair<Datetime, std::string>>> all_data;
 
     for (size_t i = 0; i < total; ++i) {
-        if (strncmp(records[i].market_code, market_code.c_str(), 10) != 0) {
-            continue;
-        }
-
         try {
             Datetime date = parseDateInt(records[i].datetime);
+            std::string code(records[i].market_code,
+                             strnlen(records[i].market_code, 10));
             std::string str_val(records[i].str_value, strnlen(records[i].str_value, 20));
-            result.emplace_back(date, std::move(str_val));
+            all_data[code].emplace_back(date, std::move(str_val));
         } catch (...) {
         }
     }
 
-    return result;
+    {
+        std::unique_lock<std::shared_mutex> lock(g_str_cache_mutex);
+        auto& field_cache = g_str_cache[h5_path][field_name];
+        for (auto& [code, data] : all_data) {
+            field_cache[code] = std::move(data);
+        }
+    }
 }
 
 /**
  * 读取字符串型字段 (str_value: S8)，返回原始字符串
+ * 一次全表扫描，将所有 market_code 的数据全部分发到字符串缓存
  */
-static std::vector<std::pair<Datetime, std::string>> loadStr8FieldAsString(
+static void loadAllStr8FieldAsString(
     H5FilePtr& h5file,
-    const std::string& field_name,
-    const std::string& market_code
+    const std::string& h5_path,
+    const std::string& field_name
 ) {
-    std::vector<std::pair<Datetime, std::string>> result;
-
     H5::DataSet dataset = h5file->openDataSet(field_name);
     H5::DataSpace dataspace = dataset.getSpace();
     hsize_t dims[1];
     int ndims = dataspace.getSimpleExtentDims(dims);
 
     if (ndims < 1 || dims[0] == 0) {
-        return result;
+        return;
     }
 
     size_t total = dims[0];
@@ -367,32 +399,36 @@ static std::vector<std::pair<Datetime, std::string>> loadStr8FieldAsString(
     std::vector<H5Str8Record> records(total);
     dataset.read(records.data(), comp_type);
 
-    result.reserve(4096);
+    std::unordered_map<std::string, std::vector<std::pair<Datetime, std::string>>> all_data;
 
     for (size_t i = 0; i < total; ++i) {
-        if (strncmp(records[i].market_code, market_code.c_str(), 10) != 0) {
-            continue;
-        }
-
         try {
             Datetime date = parseDateInt(records[i].datetime);
+            std::string code(records[i].market_code,
+                             strnlen(records[i].market_code, 10));
             std::string str_val(records[i].str_value, strnlen(records[i].str_value, 8));
-            result.emplace_back(date, std::move(str_val));
+            all_data[code].emplace_back(date, std::move(str_val));
         } catch (...) {
         }
     }
 
-    return result;
+    {
+        std::unique_lock<std::shared_mutex> lock(g_str_cache_mutex);
+        auto& field_cache = g_str_cache[h5_path][field_name];
+        for (auto& [code, data] : all_data) {
+            field_cache[code] = std::move(data);
+        }
+    }
 }
 
 /**
- * 自动检测字段类型并选择读取方式（字符串版本）
- * 字符串字段返回原始字符串，数值字段返回空结果
+ * 自动检测字段类型并全量加载字符串数据到 g_str_cache
+ * 一次全表扫描后所有 market_code 的数据都已写入缓存
  */
-static std::vector<std::pair<Datetime, std::string>> loadStrFieldAuto(
+static void loadAllStrFieldAuto(
     H5FilePtr& h5file,
-    const std::string& field_name,
-    const std::string& market_code
+    const std::string& h5_path,
+    const std::string& field_name
 ) {
     H5::DataSet dataset = h5file->openDataSet(field_name);
     H5::CompType file_type(dataset);
@@ -405,28 +441,31 @@ static std::vector<std::pair<Datetime, std::string>> loadStrFieldAuto(
             size_t str_size = member_type.getSize();
             dataset.close();
             if (str_size <= 8) {
-                return loadStr8FieldAsString(h5file, field_name, market_code);
+                loadAllStr8FieldAsString(h5file, h5_path, field_name);
             } else {
-                return loadStr20FieldAsString(h5file, field_name, market_code);
+                loadAllStr20FieldAsString(h5file, h5_path, field_name);
             }
+            return;
         }
     }
 
     dataset.close();
     HKU_WARN("Field [{}] is not a string field, use loadDailyInfoFromH5 for numeric fields", field_name);
-    return {};
 }
 
 /**
- * 自动检测字段类型并选择读取方式
+ * 自动检测字段类型并全量加载数值数据到 g_cache
  * 通过检查数据集的列名来确定：
  *   - 包含 "value" 列 -> 数值型 Float32
  *   - 包含 "str_value" 列 -> 字符串型，再根据 str_value 的字节数区分 S8/S20
+ *
+ * 核心优化：一次全表扫描后所有 market_code 的数据都已写入缓存，
+ * 后续任何 market_code 的查询都直接命中缓存，复杂度从 O(N×M) 降为 O(M)。
  */
-static std::vector<std::pair<Datetime, price_t>> loadFieldAuto(
+static void loadAllFieldAuto(
     H5FilePtr& h5file,
-    const std::string& field_name,
-    const std::string& market_code
+    const std::string& h5_path,
+    const std::string& field_name
 ) {
     H5::DataSet dataset = h5file->openDataSet(field_name);
     H5::CompType file_type(dataset);
@@ -437,23 +476,24 @@ static std::vector<std::pair<Datetime, price_t>> loadFieldAuto(
         std::string member_name = file_type.getMemberName(i);
         if (member_name == "value") {
             dataset.close();
-            return loadFloatField(h5file, field_name, market_code);
+            loadAllFloatField(h5file, h5_path, field_name);
+            return;
         } else if (member_name == "str_value") {
             // 获取字符串字段的大小
             H5::DataType member_type = file_type.getMemberDataType(i);
             size_t str_size = member_type.getSize();
             dataset.close();
             if (str_size <= 8) {
-                return loadStr8Field(h5file, field_name, market_code);
+                loadAllStr8Field(h5file, h5_path, field_name);
             } else {
-                return loadStr20Field(h5file, field_name, market_code);
+                loadAllStr20Field(h5file, h5_path, field_name);
             }
+            return;
         }
     }
 
     dataset.close();
     HKU_ERROR("Unknown table format for field: {}", field_name);
-    return {};
 }
 
 #endif  // HKU_ENABLE_HDF5_KDATA
@@ -469,7 +509,7 @@ const std::vector<std::pair<Datetime, price_t>>& loadDailyInfoFromH5(
     static const std::vector<std::pair<Datetime, price_t>> s_empty;
 
 #if HKU_ENABLE_HDF5_KDATA
-    // 检查缓存
+    // 快速路径：检查缓存是否已命中
     {
         std::shared_lock<std::shared_mutex> lock(g_cache_mutex);
         auto path_it = g_cache.find(h5_path);
@@ -484,35 +524,82 @@ const std::vector<std::pair<Datetime, price_t>>& loadDailyInfoFromH5(
         }
     }
 
-    H5FilePtr h5file = getH5File(h5_path);
-    if (!h5file) {
-        HKU_WARN("HDF5 file not found: {}", h5_path);
-        return s_empty;
+    // 检查该 field 是否已经全量加载过（加载过但该 market_code 不存在于大表中）
+    std::string field_key = _makeFieldKey(h5_path, field_name);
+    {
+        std::shared_lock<std::shared_mutex> lock(g_loaded_fields_mutex);
+        if (g_loaded_fields.count(field_key)) {
+            // 已经全量加载过，该 market_code 确实不存在
+            return s_empty;
+        }
     }
 
-    try {
-        H5::Exception::dontPrint();
-
-        // 检查表是否存在
-        if (!h5file->exists(field_name)) {
-            HKU_WARN("Table not found in HDF5: /{}", field_name);
+    // 未全量加载，需要一次性扫描整张大表
+    // 使用写锁进行双重检查，确保多线程下只有一个线程执行 HDF5 读取
+    {
+        std::unique_lock<std::shared_mutex> lock(g_loaded_fields_mutex);
+        if (g_loaded_fields.count(field_key)) {
+            // 另一个线程已经完成加载，直接从缓存取数据
+            lock.unlock();
+            std::shared_lock<std::shared_mutex> cache_lock(g_cache_mutex);
+            auto path_it = g_cache.find(h5_path);
+            if (path_it != g_cache.end()) {
+                auto field_it = path_it->second.find(field_name);
+                if (field_it != path_it->second.end()) {
+                    auto code_it = field_it->second.find(market_code);
+                    if (code_it != field_it->second.end()) {
+                        return code_it->second;
+                    }
+                }
+            }
             return s_empty;
         }
 
-        // 自动检测字段类型并读取
-        auto result = loadFieldAuto(h5file, field_name, market_code);
-
-        // 无论是否为空都写入缓存，避免重复尝试加载不存在的数据
-        {
-            std::unique_lock<std::shared_mutex> lock(g_cache_mutex);
-            g_cache[h5_path][field_name][market_code] = std::move(result);
-            return g_cache[h5_path][field_name][market_code];
+        // 当前线程负责加载，持有写锁期间其他线程会阻塞在此
+        H5FilePtr h5file = getH5File(h5_path);
+        if (!h5file) {
+            HKU_WARN("HDF5 file not found: {}", h5_path);
+            return s_empty;
         }
 
-    } catch (H5::Exception& e) {
-        HKU_ERROR("HDF5 read error for field [{}]: {}", field_name, e.getDetailMsg());
-    } catch (std::exception& e) {
-        HKU_ERROR("Error loading daily info [{}]: {}", field_name, e.what());
+        try {
+            H5::Exception::dontPrint();
+
+            // 检查表是否存在
+            if (!h5file->exists(field_name)) {
+                HKU_WARN("Table not found in HDF5: /{}", field_name);
+                g_loaded_fields.insert(field_key);  // 标记已处理，避免重复尝试
+                return s_empty;
+            }
+
+            // 一次性全量加载该 field 的所有 market_code 数据到 g_cache
+            loadAllFieldAuto(h5file, h5_path, field_name);
+
+            // 标记该 field 已全量加载
+            g_loaded_fields.insert(field_key);
+
+        } catch (H5::Exception& e) {
+            HKU_ERROR("HDF5 read error for field [{}]: {}", field_name, e.getDetailMsg());
+            return s_empty;
+        } catch (std::exception& e) {
+            HKU_ERROR("Error loading daily info [{}]: {}", field_name, e.what());
+            return s_empty;
+        }
+    }
+
+    // 从缓存中取出目标 market_code 的数据
+    {
+        std::shared_lock<std::shared_mutex> lock(g_cache_mutex);
+        auto path_it = g_cache.find(h5_path);
+        if (path_it != g_cache.end()) {
+            auto field_it = path_it->second.find(field_name);
+            if (field_it != path_it->second.end()) {
+                auto code_it = field_it->second.find(market_code);
+                if (code_it != field_it->second.end()) {
+                    return code_it->second;
+                }
+            }
+        }
     }
 
     return s_empty;
@@ -530,7 +617,7 @@ const std::vector<std::pair<Datetime, std::string>>& loadDailyInfoStrFromH5(
     static const std::vector<std::pair<Datetime, std::string>> s_empty;
 
 #if HKU_ENABLE_HDF5_KDATA
-    // 检查字符串缓存
+    // 快速路径：检查字符串缓存是否已命中
     {
         std::shared_lock<std::shared_mutex> lock(g_str_cache_mutex);
         auto path_it = g_str_cache.find(h5_path);
@@ -545,34 +632,81 @@ const std::vector<std::pair<Datetime, std::string>>& loadDailyInfoStrFromH5(
         }
     }
 
-    H5FilePtr h5file = getH5File(h5_path);
-    if (!h5file) {
-        HKU_WARN("HDF5 file not found: {}", h5_path);
-        return s_empty;
+    // 检查该 field 是否已经全量加载过
+    std::string field_key = _makeFieldKey(h5_path, field_name);
+    {
+        std::shared_lock<std::shared_mutex> lock(g_str_loaded_fields_mutex);
+        if (g_str_loaded_fields.count(field_key)) {
+            // 已经全量加载过，该 market_code 确实不存在
+            return s_empty;
+        }
     }
 
-    try {
-        H5::Exception::dontPrint();
-
-        if (!h5file->exists(field_name)) {
-            HKU_WARN("Table not found in HDF5: /{}", field_name);
+    // 未全量加载，需要一次性扫描整张大表
+    // 使用写锁进行双重检查，确保多线程下只有一个线程执行 HDF5 读取
+    {
+        std::unique_lock<std::shared_mutex> lock(g_str_loaded_fields_mutex);
+        if (g_str_loaded_fields.count(field_key)) {
+            // 另一个线程已经完成加载，直接从缓存取数据
+            lock.unlock();
+            std::shared_lock<std::shared_mutex> cache_lock(g_str_cache_mutex);
+            auto path_it = g_str_cache.find(h5_path);
+            if (path_it != g_str_cache.end()) {
+                auto field_it = path_it->second.find(field_name);
+                if (field_it != path_it->second.end()) {
+                    auto code_it = field_it->second.find(market_code);
+                    if (code_it != field_it->second.end()) {
+                        return code_it->second;
+                    }
+                }
+            }
             return s_empty;
         }
 
-        // 自动检测字段类型并读取字符串
-        auto result = loadStrFieldAuto(h5file, field_name, market_code);
-
-        // 无论是否为空都写入缓存，避免重复尝试加载不存在的数据
-        {
-            std::unique_lock<std::shared_mutex> lock(g_str_cache_mutex);
-            g_str_cache[h5_path][field_name][market_code] = std::move(result);
-            return g_str_cache[h5_path][field_name][market_code];
+        // 当前线程负责加载
+        H5FilePtr h5file = getH5File(h5_path);
+        if (!h5file) {
+            HKU_WARN("HDF5 file not found: {}", h5_path);
+            return s_empty;
         }
 
-    } catch (H5::Exception& e) {
-        HKU_ERROR("HDF5 read error for str field [{}]: {}", field_name, e.getDetailMsg());
-    } catch (std::exception& e) {
-        HKU_ERROR("Error loading daily info str [{}]: {}", field_name, e.what());
+        try {
+            H5::Exception::dontPrint();
+
+            if (!h5file->exists(field_name)) {
+                HKU_WARN("Table not found in HDF5: /{}", field_name);
+                g_str_loaded_fields.insert(field_key);  // 标记已处理
+                return s_empty;
+            }
+
+            // 一次性全量加载该 field 的所有 market_code 字符串数据到 g_str_cache
+            loadAllStrFieldAuto(h5file, h5_path, field_name);
+
+            // 标记该 field 已全量加载
+            g_str_loaded_fields.insert(field_key);
+
+        } catch (H5::Exception& e) {
+            HKU_ERROR("HDF5 read error for str field [{}]: {}", field_name, e.getDetailMsg());
+            return s_empty;
+        } catch (std::exception& e) {
+            HKU_ERROR("Error loading daily info str [{}]: {}", field_name, e.what());
+            return s_empty;
+        }
+    }
+
+    // 从缓存中取出目标 market_code 的数据
+    {
+        std::shared_lock<std::shared_mutex> lock(g_str_cache_mutex);
+        auto path_it = g_str_cache.find(h5_path);
+        if (path_it != g_str_cache.end()) {
+            auto field_it = path_it->second.find(field_name);
+            if (field_it != path_it->second.end()) {
+                auto code_it = field_it->second.find(market_code);
+                if (code_it != field_it->second.end()) {
+                    return code_it->second;
+                }
+            }
+        }
     }
 
     return s_empty;
@@ -583,9 +717,15 @@ const std::vector<std::pair<Datetime, std::string>>& loadDailyInfoStrFromH5(
 
 void HKU_API clearDailyInfoCache() {
 #if HKU_ENABLE_HDF5_KDATA
-    std::unique_lock<std::shared_mutex> lock1(g_cache_mutex);
-    std::unique_lock<std::shared_mutex> lock2(g_str_cache_mutex);
-    std::unique_lock<std::shared_mutex> lock3(g_h5file_mutex);
+    // 锁获取顺序必须与 loadDailyInfoFromH5/loadDailyInfoStrFromH5 一致：
+    // 先 loaded_fields_mutex，再 cache_mutex，最后 h5file_mutex
+    std::unique_lock<std::shared_mutex> lock1(g_loaded_fields_mutex);
+    std::unique_lock<std::shared_mutex> lock2(g_str_loaded_fields_mutex);
+    std::unique_lock<std::shared_mutex> lock3(g_cache_mutex);
+    std::unique_lock<std::shared_mutex> lock4(g_str_cache_mutex);
+    std::unique_lock<std::shared_mutex> lock5(g_h5file_mutex);
+    g_loaded_fields.clear();
+    g_str_loaded_fields.clear();
     g_cache.clear();
     g_str_cache.clear();
     g_h5file_cache.clear();
