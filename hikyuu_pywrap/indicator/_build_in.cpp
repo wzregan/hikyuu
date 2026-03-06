@@ -2462,6 +2462,51 @@ void export_Indicator_build_in(py::module& m) {
     :return: 指标值在指定证券列表中的排名
     :rtype: Indicator)");
 
+    m.def(
+      "INDNEUTRALIZE",
+      [](const py::object& stks, int level, int method, bool fill_null,
+         const std::string& db_path, const IndicatorList& extra_vars) {
+          StockList c_stks = get_stock_list_from_python(stks);
+          return INDNEUTRALIZE(c_stks, level, method, fill_null, db_path, extra_vars);
+      },
+      py::arg("stks"), py::arg("level") = 1, py::arg("method") = 0,
+      py::arg("fill_null") = true, py::arg("db_path") = "",
+      py::arg("extra_vars") = IndicatorList());
+    m.def(
+      "INDNEUTRALIZE",
+      [](const py::object& stks, const Indicator& ref_ind, int level, int method,
+         bool fill_null, const std::string& db_path, const IndicatorList& extra_vars) {
+          StockList c_stks = get_stock_list_from_python(stks);
+          return INDNEUTRALIZE(ref_ind, c_stks, level, method, fill_null, db_path, extra_vars);
+      },
+      py::arg("stks"), py::arg("ref_ind"), py::arg("level") = 1, py::arg("method") = 0,
+      py::arg("fill_null") = true, py::arg("db_path") = "",
+      py::arg("extra_vars") = IndicatorList(),
+      R"(INDNEUTRALIZE(stks, ref_ind[, level=1, method=0, fill_null=True, db_path='', extra_vars=[]])
+
+    行业中性化指标。在每个交易日的截面上，按行业分组，对组内因子值进行中性化处理。
+
+    支持两种中性化方法：
+    - method=0: 去均值法（demean）—— result = x - mean(x within same industry group)
+    - method=1: 回归残差法（regression）—— 使用 Eigen 构建 OLS 回归模型取残差
+      设计矩阵 X = [截距 | 行业dummy | 额外连续变量...]
+      y = Xβ + ε，result = ε
+      当 extra_vars 为空时退化为纯行业dummy回归（等价于demean）；
+      传入额外变量（如 ln(市值)）可实现多因子中性化。
+
+    行业分类数据来源于 DAILY_INFO 的 industry 字段（即 daily_info.db 中的 bak_basic 表）。
+
+    :param stks: 指定证券列表 或 Block
+    :param Indicator ref_ind: 参考因子指标
+    :param int level: 行业级别。0 - 二级行业（tushare bak_basic 中的原始行业分类），
+                      1 - 申万一级行业（将二级行业映射为31个申万一级行业）
+    :param int method: 中性化方法。0 - 去均值法（demean，默认），1 - 回归残差法（regression）
+    :param bool fill_null: 对齐时缺失数据是否用 nan 填充，默认 True
+    :param str db_path: daily_info.db 路径，默认使用 data_dir/daily_info.db
+    :param list extra_vars: 额外回归变量列表（仅 method=1 时有效），如 [LN(CLOSE()*DAILY_INFO("total_share"))]
+    :return: 行业中性化后的因子值
+    :rtype: Indicator)");
+
     m.def("TS_RANK", TS_RANK_1, py::arg("n") = 20, py::arg("percent") = true);
     m.def("TS_RANK", TS_RANK_2, py::arg("n"), py::arg("percent") = true);
     m.def("TS_RANK", TS_RANK_3, py::arg("data"), py::arg("n"), py::arg("percent") = true);

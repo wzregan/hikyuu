@@ -60,6 +60,7 @@
 #include "crt/IC.h"
 #include "crt/ICIR.h"
 #include "crt/INBLOCK.h"
+#include "crt/INDNEUTRALIZE.h"
 #include "crt/INDEX.h"
 #include "crt/INSUM.h"
 #include "crt/IR.h"

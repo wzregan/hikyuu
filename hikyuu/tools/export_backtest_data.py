@@ -436,13 +436,18 @@ def export_daily_positions(
     """
     导出每日持仓概况数据。
 
-    该函数计算并导出每个交易日的持仓详情，包括：
+    该函数从交易记录中推导每日持仓状态，精确计算每轮次的成本价和累计盈亏，
+    避免使用 get_position() 的 buy_money/sell_money 字段（该字段在历史查询时
+    返回的是上一轮已清仓记录的累计值，不能用于计算当前轮次成本）。
+
+    每日持仓详情包括：
     - 持仓数量
-    - 可用数量
     - 收盘价
     - 标的价值
     - 当日盈亏百分比
     - 当日盈亏金额
+    - 成本价（当前轮次买入均价）
+    - 累计盈亏（浮动盈亏）
 
     Args:
         tm: TradeManager 实例
@@ -488,30 +493,134 @@ def export_daily_positions(
     # 获取初始资金
     init_cash = tm.init_cash
 
+    # 获取全部交易记录
+    trade_list = tm.get_trade_list()
+
     # 如果没有提供股票列表，从交易记录中提取
     if stock_list is None:
-        trade_list = tm.get_trade_list()
-        stock_set = set()
+        stock_map = {}  # market_code -> Stock，用 market_code 去重，避免同一股票多个 Python 对象实例
         for trade in trade_list:
-            stock_set.add(trade.stock)
-        stock_list = list(stock_set)
+            stk = trade.stock
+            if stk.is_null():
+                continue  # 跳过空股票（存入金/取出金等系统操作）
+            code = stk.market_code
+            if code and code not in stock_map:
+                stock_map[code] = stk
+        stock_list = list(stock_map.values())
         hku_info(f"从交易记录中提取股票列表，共 {len(stock_list)} 只股票")
 
-    # 准备每日持仓数据
-    daily_positions = []
+    # -------------------------------------------------------
+    # 从交易记录构建每日持仓快照
+    # 对每只股票，按时间顺序模拟持仓状态：
+    #   - 买入：累加数量和买入金额（用于计算均价成本）
+    #   - 卖出：按比例扣减数量，成本金额同比例扣减
+    #   - 完全清仓后重置，下一轮重新计算
+    # -------------------------------------------------------
+    # stock_daily_state[stock_code][date] = {
+    #     'number': 持仓数量,
+    #     'cost_money': 当前轮次已买入的成本金额（含手续费）,
+    #     'total_cost': 当前轮次累计手续费,
+    # }
+    stock_daily_state = {}  # stock_code -> sorted list of (datetime, state_dict)
+
+    # 按股票分组交易记录，并按时间排序
+    stock_trade_map = {}
+    for trade in trade_list:
+        code = trade.stock.market_code
+        if code not in stock_trade_map:
+            stock_trade_map[code] = []
+        stock_trade_map[code].append(trade)
+
+    for code in stock_trade_map:
+        stock_trade_map[code].sort(key=lambda t: t.datetime)
+
+    # 对每只股票，按交易记录模拟持仓，生成每笔交易后的状态
+    # 结构：stock_events[code] = [(datetime, number, cost_money, total_cost), ...]
+    stock_events = {}
+    for code, trades in stock_trade_map.items():
+        events = []
+        cur_number = 0.0
+        cur_cost_money = 0.0   # 当前轮次买入总金额（含手续费）
+        cur_total_cost = 0.0   # 当前轮次累计手续费
+
+        for trade in trades:
+            biz = trade.business.name
+            trade_cost = trade.cost.total if trade.cost else 0.0
+
+            if biz == 'BUY':
+                buy_amount = trade.real_price * trade.number
+                cur_number += trade.number
+                cur_cost_money += buy_amount + trade_cost
+                cur_total_cost += trade_cost
+
+            elif biz == 'SELL':
+                if cur_number > 0:
+                    # 按卖出比例扣减成本
+                    sell_ratio = trade.number / cur_number
+                    cur_cost_money -= cur_cost_money * sell_ratio
+                    cur_number -= trade.number
+                    cur_total_cost += trade_cost
+                    cur_cost_money += trade_cost  # 卖出手续费也计入成本
+
+                    # 完全清仓后重置
+                    if cur_number <= 0:
+                        cur_number = 0.0
+                        cur_cost_money = 0.0
+                        cur_total_cost = 0.0
+
+            events.append((trade.datetime, cur_number, cur_cost_money, cur_total_cost))
+
+        stock_events[code] = events
+
+    def get_state_at(code, date):
+        """获取指定股票在指定日期的持仓状态（取该日期及之前最近一次交易后的状态）"""
+        events = stock_events.get(code)
+        if not events:
+            return 0.0, 0.0, 0.0
+        # 二分查找：找最后一个 event.datetime <= date 的事件
+        lo, hi = 0, len(events) - 1
+        result_idx = -1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            if events[mid][0] <= date:
+                result_idx = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if result_idx == -1:
+            return 0.0, 0.0, 0.0
+        _, number, cost_money, total_cost = events[result_idx]
+        return number, cost_money, total_cost
 
     # 预加载所有股票的K线数据，避免重复查询
+    # 同时通过 DAILY_INFO(kdata, "name") + DAILY_INFO_STR 预计算每日历史股票名称
     stock_kdata_cache = {}
     for stock in stock_list:
         try:
             kdata = stock.get_kdata(query)
             if len(kdata) > 0:
+                # 获取每日历史股票名称（字符串字段通过 hash 存储，需用 DAILY_INFO_STR 反查）
+                name_ind = DAILY_INFO(kdata, "name")
+                date_list = kdata.get_datetime_list()
+                date_name_map = {}
+                for idx, dt in enumerate(date_list):
+                    hash_val = name_ind[idx]
+                    if hash_val == hash_val:  # 排除 NaN
+                        hist_name = DAILY_INFO_STR(hash_val)
+                        date_name_map[dt] = hist_name if hist_name else stock.name
+                    else:
+                        date_name_map[dt] = stock.name
+
                 stock_kdata_cache[stock.market_code] = {
-                    'kdata': kdata,
-                    'date_price_map': {k.datetime: k for k in kdata}
+                    'stock': stock,
+                    'date_price_map': {k.datetime: k for k in kdata},
+                    'date_name_map': date_name_map,
                 }
         except Exception:
             pass
+
+    # 准备每日持仓数据
+    daily_positions = []
 
     for i, date in enumerate(dates):
         funds = funds_list[i]
@@ -537,19 +646,17 @@ def export_daily_positions(
         day_data['daily_pnl'] = float(daily_pnl)
         day_data['daily_pnl_pct'] = float(daily_pnl_pct)
 
-        # 遍历每只股票获取持仓
-        total_position_pnl = 0.0
-
+        # 遍历每只股票，从交易记录推导持仓状态
         for stock in stock_list:
             try:
-                # 获取当日持仓
-                position = tm.get_position(date, stock)
-                if position is None or position.number <= 0:
+                stock_code = stock.market_code
+                number, cost_money, total_cost = get_state_at(stock_code, date)
+
+                if number <= 0:
                     continue
 
-                stock_code = stock.market_code
                 cache_data = stock_kdata_cache.get(stock_code)
-                
+
                 # 获取当日收盘价
                 close_price = 0.0
                 if cache_data:
@@ -561,9 +668,9 @@ def export_daily_positions(
                     continue
 
                 # 计算标的价值 = 数量 × 收盘价
-                position_value = position.number * close_price
+                position_value = number * close_price
 
-                # 计算当日盈亏
+                # 计算当日盈亏（持仓数量 × 今昨收盘价差）
                 prev_close = None
                 if i > 0:
                     prev_date = dates[i - 1]
@@ -572,35 +679,37 @@ def export_daily_positions(
                         if prev_k_record:
                             prev_close = prev_k_record.close
 
-                # 当日盈亏金额 = 数量 × (今日收盘价 - 昨日收盘价)
                 if prev_close is not None and prev_close > 0:
-                    position_daily_pnl = position.number * (close_price - prev_close)
+                    position_daily_pnl = number * (close_price - prev_close)
                     position_daily_pnl_pct = (close_price - prev_close) / prev_close * 100
                 else:
                     position_daily_pnl = 0.0
                     position_daily_pnl_pct = 0.0
 
-                total_position_pnl += position_daily_pnl
+                # 成本价 = 当前轮次买入总成本 / 持仓数量
+                cost_price = cost_money / number if number > 0 else 0.0
 
-                # 计算成本价
-                cost_price = position.buy_money / position.total_number if position.total_number > 0 else 0.0
+                # 累计浮动盈亏 = 当前市值 - 当前轮次买入成本
+                total_profit = position_value - cost_money
 
-                # 计算累计盈亏
-                total_profit = position.number * close_price - (position.buy_money - position.sell_money) - position.total_cost
+                # 获取当日历史股票名称
+                hist_name = stock.name
+                if cache_data:
+                    hist_name = cache_data['date_name_map'].get(date, stock.name)
 
                 # 构建持仓详情
                 pos_detail = {
                     'stock_code': stock_code,
-                    'stock_name': stock.name,
-                    'number': int(position.number),           # 持仓数量
-                    'available': int(position.number),        # 可用数量（TM不区分冻结，直接使用持仓数量）
-                    'close_price': float(close_price),        # 收盘价
-                    'market_value': float(position_value),    # 标的价值
-                    'daily_pnl_pct': float(position_daily_pnl_pct),  # 当日盈亏百分比
-                    'daily_pnl': float(position_daily_pnl),   # 当日盈亏金额
-                    'buy_money': float(position.buy_money),   # 买入金额
-                    'cost_price': float(cost_price),          # 成本价
-                    'total_profit': float(total_profit),      # 累计盈亏
+                    'stock_name': hist_name,
+                    'number': int(number),                               # 持仓数量
+                    'available': int(number),                            # 可用数量
+                    'close_price': float(close_price),                   # 收盘价
+                    'market_value': float(position_value),               # 标的价值
+                    'daily_pnl_pct': float(position_daily_pnl_pct),     # 当日盈亏百分比
+                    'daily_pnl': float(position_daily_pnl),              # 当日盈亏金额
+                    'cost_money': float(cost_money),                     # 当前轮次买入总成本
+                    'cost_price': float(cost_price),                     # 成本价（均价）
+                    'total_profit': float(total_profit),                 # 累计浮动盈亏
                 }
 
                 day_data['positions'].append(pos_detail)

@@ -6,7 +6,7 @@ SERVER_DIR="$SCRIPT_DIR/server"
 
 # 默认参数
 DATA_DIR="${1:-$(dirname "$SCRIPT_DIR")/export_data}"
-PORT="${2:-8888}"
+PORT="${2:-8889}"
 
 # 修复 macOS 上 DYLD_LIBRARY_PATH 导致的 SSL 冲突
 if [[ "$(uname)" == "Darwin" ]]; then
