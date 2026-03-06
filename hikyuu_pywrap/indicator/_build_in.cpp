@@ -147,6 +147,57 @@ Indicator (*STDEV_3)(const Indicator&, const IndParam&) = STDEV;
 Indicator (*STDEV_4)(const Indicator&, const Indicator&) = STDEV;
 Indicator (*STDEV_5)(const Indicator&, int) = STDEV;
 
+Indicator (*TS_RANK_1)(int, bool) = TS_RANK;
+Indicator (*TS_RANK_2)(const IndParam&, bool) = TS_RANK;
+Indicator (*TS_RANK_3)(const Indicator&, const IndParam&, bool) = TS_RANK;
+Indicator (*TS_RANK_4)(const Indicator&, const Indicator&, bool) = TS_RANK;
+Indicator (*TS_RANK_5)(const Indicator&, int, bool) = TS_RANK;
+
+Indicator (*TS_MAX_1)(int) = TS_MAX;
+Indicator (*TS_MAX_2)(const IndParam&) = TS_MAX;
+Indicator (*TS_MAX_3)(const Indicator&, const Indicator&) = TS_MAX;
+Indicator (*TS_MAX_4)(const Indicator&, const IndParam&) = TS_MAX;
+Indicator (*TS_MAX_5)(const Indicator&, int) = TS_MAX;
+
+Indicator (*TS_MIN_1)(int) = TS_MIN;
+Indicator (*TS_MIN_2)(const IndParam&) = TS_MIN;
+Indicator (*TS_MIN_3)(const Indicator&, const Indicator&) = TS_MIN;
+Indicator (*TS_MIN_4)(const Indicator&, const IndParam&) = TS_MIN;
+Indicator (*TS_MIN_5)(const Indicator&, int) = TS_MIN;
+
+Indicator (*TS_ARGMAX_1)(int) = TS_ARGMAX;
+Indicator (*TS_ARGMAX_2)(const IndParam&) = TS_ARGMAX;
+Indicator (*TS_ARGMAX_3)(const Indicator&, const Indicator&) = TS_ARGMAX;
+Indicator (*TS_ARGMAX_4)(const Indicator&, const IndParam&) = TS_ARGMAX;
+Indicator (*TS_ARGMAX_5)(const Indicator&, int) = TS_ARGMAX;
+
+Indicator (*TS_ARGMIN_1)(int) = TS_ARGMIN;
+Indicator (*TS_ARGMIN_2)(const IndParam&) = TS_ARGMIN;
+Indicator (*TS_ARGMIN_3)(const Indicator&, const Indicator&) = TS_ARGMIN;
+Indicator (*TS_ARGMIN_4)(const Indicator&, const IndParam&) = TS_ARGMIN;
+Indicator (*TS_ARGMIN_5)(const Indicator&, int) = TS_ARGMIN;
+
+Indicator (*TS_SUM_1)(int) = TS_SUM;
+Indicator (*TS_SUM_2)(const IndParam&) = TS_SUM;
+Indicator (*TS_SUM_3)(const Indicator&, const Indicator&) = TS_SUM;
+Indicator (*TS_SUM_4)(const Indicator&, const IndParam&) = TS_SUM;
+Indicator (*TS_SUM_5)(const Indicator&, int) = TS_SUM;
+
+Indicator (*PRODUCT_1)(int) = PRODUCT;
+Indicator (*PRODUCT_2)(const IndParam&) = PRODUCT;
+Indicator (*PRODUCT_3)(const Indicator&, const Indicator&) = PRODUCT;
+Indicator (*PRODUCT_4)(const Indicator&, const IndParam&) = PRODUCT;
+Indicator (*PRODUCT_5)(const Indicator&, int) = PRODUCT;
+
+Indicator (*DECAY_LINEAR_1)(int) = DECAY_LINEAR;
+Indicator (*DECAY_LINEAR_2)(const IndParam&) = DECAY_LINEAR;
+Indicator (*DECAY_LINEAR_3)(const Indicator&, const Indicator&) = DECAY_LINEAR;
+Indicator (*DECAY_LINEAR_4)(const Indicator&, const IndParam&) = DECAY_LINEAR;
+Indicator (*DECAY_LINEAR_5)(const Indicator&, int) = DECAY_LINEAR;
+
+Indicator (*SCALE_1)(double) = SCALE;
+Indicator (*SCALE_2)(const Indicator&, double) = SCALE;
+
 Indicator (*STDP_1)(int) = STDP;
 Indicator (*STDP_2)(const IndParam&) = STDP;
 Indicator (*STDP_3)(const Indicator&, const IndParam&) = STDP;
@@ -2384,6 +2435,149 @@ void export_Indicator_build_in(py::module& m) {
     BARSLASTCOUNT(X), 其中X为条件表达式。例如, BARSLASTCOUNT(CLOSE>OPEN)表示统计连续收阳的周期数
 
     :param Indicator data: 条件指标
+    :rtype: Indicator)");
+
+    m.def(
+      "RANK",
+      [](const py::object& stks, int mode, bool fill_null) {
+          StockList c_stks = get_stock_list_from_python(stks);
+          return RANK(c_stks, mode, fill_null);
+      },
+      py::arg("stks"), py::arg("mode") = 0, py::arg("fill_null") = true);
+    m.def(
+      "RANK",
+      [](const py::object& stks, const Indicator& ref_ind, int mode, bool fill_null) {
+          StockList c_stks = get_stock_list_from_python(stks);
+          return RANK(ref_ind, c_stks, mode, fill_null);
+      },
+      py::arg("stks"), py::arg("ref_ind"), py::arg("mode") = 0, py::arg("fill_null") = true,
+      R"(RANK(stks, ref_ind[, mode=0, fill_null=True])
+      
+    计算指标值在指定证券列表中的截面排名
+
+    :param stks: 指定证券列表 或 Block
+    :param ref_ind: 参考指标
+    :param mode: 排序方式: 0-降序排名(指标值最高值排名为1), 1-升序排名(指标值越大排名值越大), 2-降序排名百分比, 3-升序排名百分比
+    :param fill_null: 是否填充缺失值
+    :return: 指标值在指定证券列表中的排名
+    :rtype: Indicator)");
+
+    m.def("TS_RANK", TS_RANK_1, py::arg("n") = 20, py::arg("percent") = true);
+    m.def("TS_RANK", TS_RANK_2, py::arg("n"), py::arg("percent") = true);
+    m.def("TS_RANK", TS_RANK_3, py::arg("data"), py::arg("n"), py::arg("percent") = true);
+    m.def("TS_RANK", TS_RANK_4, py::arg("data"), py::arg("n"), py::arg("percent") = true);
+    m.def("TS_RANK", TS_RANK_5, py::arg("data"), py::arg("n") = 20, py::arg("percent") = true, R"(TS_RANK([data, n=20, percent=True])
+
+    时间序列排名。计算当前值在过去N个周期窗口中的排名。
+    
+    :param Indicator data: 输入数据
+    :param int|Indicator|IndParam n: 时间窗口，默认20。n=0时使用所有可用数据
+    :param bool percent: 是否返回百分比排名，默认True
+                         True - 返回百分比排名，值域 (0, 1]，值越大表示当前值在历史窗口中越大
+                         False - 返回绝对排名（小于等于当前值的个数），值域 [1, N]
+    :rtype: Indicator)");
+
+    m.def("TS_MAX", TS_MAX_1, py::arg("n") = 20);
+    m.def("TS_MAX", TS_MAX_2, py::arg("n"));
+    m.def("TS_MAX", TS_MAX_3, py::arg("data"), py::arg("n"));
+    m.def("TS_MAX", TS_MAX_4, py::arg("data"), py::arg("n"));
+    m.def("TS_MAX", TS_MAX_5, py::arg("data"), py::arg("n") = 20, R"(TS_MAX([data, n=20])
+
+    时间序列最大值，等价于 HHV。计算过去N个周期窗口中的最大值。
+
+    :param Indicator data: 输入数据
+    :param int|Indicator|IndParam n: 时间窗口，默认20。n=0时使用所有可用数据
+    :rtype: Indicator)");
+
+    m.def("TS_MIN", TS_MIN_1, py::arg("n") = 20);
+    m.def("TS_MIN", TS_MIN_2, py::arg("n"));
+    m.def("TS_MIN", TS_MIN_3, py::arg("data"), py::arg("n"));
+    m.def("TS_MIN", TS_MIN_4, py::arg("data"), py::arg("n"));
+    m.def("TS_MIN", TS_MIN_5, py::arg("data"), py::arg("n") = 20, R"(TS_MIN([data, n=20])
+
+    时间序列最小值，等价于 LLV。计算过去N个周期窗口中的最小值。
+
+    :param Indicator data: 输入数据
+    :param int|Indicator|IndParam n: 时间窗口，默认20。n=0时使用所有可用数据
+    :rtype: Indicator)");
+
+    m.def("TS_ARGMAX", TS_ARGMAX_1, py::arg("n") = 20);
+    m.def("TS_ARGMAX", TS_ARGMAX_2, py::arg("n"));
+    m.def("TS_ARGMAX", TS_ARGMAX_3, py::arg("data"), py::arg("n"));
+    m.def("TS_ARGMAX", TS_ARGMAX_4, py::arg("data"), py::arg("n"));
+    m.def("TS_ARGMAX", TS_ARGMAX_5, py::arg("data"), py::arg("n") = 20, R"(TS_ARGMAX([data, n=20])
+
+    时间序列最大值位置，等价于 HHVBARS。返回过去N个周期窗口中最大值距当前的周期数。
+
+    :param Indicator data: 输入数据
+    :param int|Indicator|IndParam n: 时间窗口，默认20。n=0时使用所有可用数据
+    :rtype: Indicator)");
+
+    m.def("TS_ARGMIN", TS_ARGMIN_1, py::arg("n") = 20);
+    m.def("TS_ARGMIN", TS_ARGMIN_2, py::arg("n"));
+    m.def("TS_ARGMIN", TS_ARGMIN_3, py::arg("data"), py::arg("n"));
+    m.def("TS_ARGMIN", TS_ARGMIN_4, py::arg("data"), py::arg("n"));
+    m.def("TS_ARGMIN", TS_ARGMIN_5, py::arg("data"), py::arg("n") = 20, R"(TS_ARGMIN([data, n=20])
+
+    时间序列最小值位置，等价于 LLVBARS。返回过去N个周期窗口中最小值距当前的周期数。
+
+    :param Indicator data: 输入数据
+    :param int|Indicator|IndParam n: 时间窗口，默认20。n=0时使用所有可用数据
+    :rtype: Indicator)");
+
+    m.def("TS_SUM", TS_SUM_1, py::arg("n") = 20);
+    m.def("TS_SUM", TS_SUM_2, py::arg("n"));
+    m.def("TS_SUM", TS_SUM_3, py::arg("data"), py::arg("n"));
+    m.def("TS_SUM", TS_SUM_4, py::arg("data"), py::arg("n"));
+    m.def("TS_SUM", TS_SUM_5, py::arg("data"), py::arg("n") = 20, R"(TS_SUM([data, n=20])
+
+    时间序列求和，等价于 SUM。统计N周期中X的总和。
+    当 n=0 时，从第一个有效值开始累加。
+
+    :param Indicator data: 输入数据
+    :param int|Indicator|IndParam n: 时间窗口，默认20。n=0时使用所有可用数据
+    :rtype: Indicator)");
+
+    m.def("PRODUCT", PRODUCT_1, py::arg("n") = 20);
+    m.def("PRODUCT", PRODUCT_2, py::arg("n"));
+    m.def("PRODUCT", PRODUCT_3, py::arg("data"), py::arg("n"));
+    m.def("PRODUCT", PRODUCT_4, py::arg("data"), py::arg("n"));
+    m.def("PRODUCT", PRODUCT_5, py::arg("data"), py::arg("n") = 20, R"(PRODUCT([data, n=20])
+
+    时间序列连乘积。计算过去N个周期窗口中数据的连乘积。
+    例如：PRODUCT(X, 5) = X[t] * X[t-1] * X[t-2] * X[t-3] * X[t-4]
+    当 n=0 时，使用所有可用数据计算。
+    注意：如果窗口内存在 NaN，则该位置结果为 NaN。
+
+    :param Indicator data: 输入数据
+    :param int|Indicator|IndParam n: 时间窗口，默认20
+    :rtype: Indicator)");
+
+    m.def("DECAY_LINEAR", DECAY_LINEAR_1, py::arg("n") = 20);
+    m.def("DECAY_LINEAR", DECAY_LINEAR_2, py::arg("n"));
+    m.def("DECAY_LINEAR", DECAY_LINEAR_3, py::arg("data"), py::arg("n"));
+    m.def("DECAY_LINEAR", DECAY_LINEAR_4, py::arg("data"), py::arg("n"));
+    m.def("DECAY_LINEAR", DECAY_LINEAR_5, py::arg("data"), py::arg("n") = 20, R"(DECAY_LINEAR([data, n=20])
+
+    线性衰减加权移动平均。过去d天的加权移动平均，权重为 d, d-1, ..., 1（归一化后）。
+    即窗口中最早的数据权重最大（权重=d），最新的数据权重最小（权重=1）。
+    DECAY_LINEAR(X, d) = (d*X[t-d+1] + (d-1)*X[t-d+2] + ... + 1*X[t]) / (d*(d+1)/2)
+    注意：与 WMA 的权重方向相反（WMA 是 1*X1+2*X2+...+n*Xn）。
+    前 n-1 个值为 NaN（窗口未填满时不输出）。
+
+    :param Indicator data: 输入数据
+    :param int|Indicator|IndParam n: 时间窗口，n>=1，默认20
+    :rtype: Indicator)");
+
+    m.def("SCALE", SCALE_1, py::arg("a") = 1.0);
+    m.def("SCALE", SCALE_2, py::arg("data"), py::arg("a") = 1.0, R"(SCALE([data, a=1.0])
+
+    缩放指标。对输入指标进行缩放，使得 sum(abs(x)) = a。
+    即 result = x * a / sum(abs(x))。
+    常用于 WorldQuant Alpha 公式中的归一化操作。
+
+    :param Indicator data: 输入数据
+    :param float a: 目标缩放值，默认 1.0
     :rtype: Indicator)");
 
     m.def("REFX", py::overload_cast<int>(REFX), py::arg("n"));
